@@ -176,6 +176,7 @@ h1{font-family:var(--ja);font-size:24px;margin:8px 0 4px;line-height:1.4}
 .subj-math{background:#dbe7f8;color:#173f7a}
 .subj-daily{background:#f3e8c8;color:#6b4300}
 .subj-tips{background:var(--accent-soft);color:var(--accent-ink);font-size:16px}
+.subj-interview{background:var(--accent-soft);color:var(--accent-ink)}
 .subj-x{background:var(--surface2);color:var(--muted)}
 @media (prefers-color-scheme: dark){.subj-daily{background:#3a2c10;color:#ffd98a}.subj-sci{background:#183a28;color:#c9f0d6}.subj-soc{background:#4a2414;color:#ffd6c2}.subj-math{background:#1d3150;color:#c7dcff}}
 
@@ -350,3 +351,34 @@ h1{font-family:var(--ja);font-size:24px;margin:8px 0 4px;line-height:1.4}
 .guide-note{font-size:13px;margin:4px 0 20px}
 @media (max-width:420px){.tip-ex{grid-template-columns:1fr}.tip-ex dd{margin:0 0 6px}}
 @media (prefers-color-scheme: dark){.gflow-badge{color:#1b2335}.tip-warn .tip-ic{background:#4a2414;color:#ffd6c2}}
+
+/* 面接シリーズ */
+.scene{display:flex;gap:10px;align-items:flex-start;background:var(--accent-soft);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:16px;line-height:1.7}
+.scene-k{flex:0 0 auto;font-size:13px;font-weight:700;color:var(--accent-ink);border:1px solid var(--accent);border-radius:6px;padding:0 6px;margin-top:3px}
+.iv{margin:20px 0 0}
+.iv-sec{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px 14px 8px;margin:0 0 14px}
+.iv-sec>h2{font-size:18px;margin:0 0 8px;padding-bottom:6px;border-bottom:2px solid var(--accent)}
+.iv-lead{font-size:15px;line-height:1.9;margin:0 0 10px}
+.iv-card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:0 0 12px;background:var(--surface2)}
+.iv-q{font-family:var(--en);font-weight:700;margin:0}
+.iv-qja{font-size:14px;color:var(--muted);margin:0 0 6px}
+.iv-rows{list-style:none;margin:0;padding:0}
+.iv-row{display:flex;flex-direction:column;gap:2px;border-left:5px solid;padding:4px 0 4px 10px;margin:0 0 8px;background:var(--surface);border-radius:0 8px 8px 0}
+.iv-t{font-family:var(--en);font-size:17px;line-height:1.6}
+.part-chip{display:inline-block;align-self:flex-start;font-size:13px;font-weight:700;border-radius:6px;padding:0 8px;line-height:1.7}
+.part-concl{border-color:#257de0}.part-chip.part-concl{background:#dbe7f8;color:#173f7a}
+.part-reason{border-color:#2f9e5f}.part-chip.part-reason{background:#dcf1e4;color:#14532d}
+.part-example{border-color:#e07b12}.part-chip.part-example{background:#fde8d0;color:#7a3a05}
+.part-school{border-color:#8b5cf6}.part-chip.part-school{background:#ece4fd;color:#4c1d95}
+@media (prefers-color-scheme: dark){
+  .part-concl{border-color:#5aa2f0}.part-chip.part-concl{background:#1d3150;color:#c7dcff}
+  .part-reason{border-color:#4ade80}.part-chip.part-reason{background:#183a28;color:#c9f0d6}
+  .part-example{border-color:#f59e42}.part-chip.part-example{background:#4a2a10;color:#ffd9b0}
+  .part-school{border-color:#a78bfa}.part-chip.part-school{background:#2e2350;color:#ddd0ff}}
+.iv-phr{margin:0;display:grid;grid-template-columns:1fr;gap:0}
+.iv-phr dt{font-family:var(--en);font-weight:700;margin:8px 0 0}
+.iv-phr dd{margin:0 0 4px;font-size:15px;color:var(--muted)}
+.iv-tmpl{font-family:var(--en);font-size:17px;line-height:2.2;margin:4px 0 0}
+.iv-blank{display:inline-block;width:5.5em;border-bottom:2px solid var(--accent);margin:0 4px;vertical-align:-2px;height:1.2em}
+.level.lv-series{border-color:var(--accent)}
+.iv-note{font-size:14px;line-height:1.7;margin:0 0 8px;padding:6px 10px;border-radius:8px;background:var(--accent-soft)}

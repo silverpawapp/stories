@@ -163,12 +163,20 @@ async function showList(sec) {
     [3, "上級", "難しい単語が多い会話や、長い文章"],
   ];
   const mine = stories.filter((s) => inSection(s, sec));
+  // シリーズ（面接練習など）は、レベルのまとまりとは別に、いちばん最後に出す
+  const SERIES = { interview: ["シリーズ：寮制高校の面接", "Boarding School Interview。面接でよく聞かれる質問と、答え方の型を会話で練習します"] };
+  const series = toefl ? [] : Object.entries(SERIES).flatMap(([key, [name, note]]) => {
+    const items = mine.filter((s) => s.series === key);
+    if (!items.length) return [];
+    return [el("h2", { class: "level lv-series" }, el("span", { class: "level-name", text: name }),
+      el("span", { class: "level-note", text: note })), ...items.map(storyCard)];
+  });
   const list = GROUPS.flatMap(([lv, name, note]) => {
-    const items = mine.filter((s) => ((toefl ? s.step : s.level) || 2) === lv);
+    const items = mine.filter((s) => !s.series && ((toefl ? s.step : s.level) || 2) === lv);
     if (!items.length) return [];
     return [el("h2", { class: "level lv" + lv }, el("span", { class: "level-name", text: name }),
       el("span", { class: "level-note", text: note })), ...items.map(storyCard)];
-  });
+  }).concat(series);
   // TOEFL対策の進め方（ホームの活用方法と同じ順番）
   const FLOW = ["聞く", "読む", "単語を確認", "訳を確認", "もう一度聞いて声に出す", "単語リスト", "確認問題"];
   const flow = toefl ? el("div", { class: "flow-box" },
@@ -332,7 +340,7 @@ function showChapter() {
     el("span", { class: "num", text: "Chapter " + ch.n }), ...segs(ch.title), chTrBox ? trBtn(chTrBox) : null, chTrBox) : null;
   const speakers = [];
   // 長い名前は、札だけ頭文字で短くする（本文と音声はそのまま）
-  const SHORT_WHO = { "Nightingale": "N.", "Hokusai": "H.", "Mr. Brown": "Mr. B" };
+  const SHORT_WHO = { "Nightingale": "N.", "Hokusai": "H.", "Mr. Brown": "Mr. B", "Ms. Brown": "Ms. B" };
   // TOEFL対策：1文ずつのデータを段落にまとめ、段落ごとに訳ボタンを付ける（pstart＝段落が始まる文の番号）
   const paragraphs = () => {
     const starts = [0, ...(story.pstart || []), ch.paras.length];
@@ -402,10 +410,13 @@ function showChapter() {
   const one = story.chapters.length === 1;
   const sep = talk || block;   // 1行ずつ訳があるときは、下の「日本語訳を見る」は出さない
   const wl = block ? wordList() : null;
-  main.replaceChildren(...[one ? null : chips, player, storyHead,
+  const ex = story.extra;   // 面接シリーズ：場面の説明・答え方の型・フレーズ・テンプレート
+  const scene = ex && ex.scene && chIndex === 0 ? el("div", { class: "scene" }, el("span", { class: "scene-k", text: "場面" }), el("span", { text: ex.scene })) : null;
+  main.replaceChildren(...[one ? null : chips, player, storyHead, scene,
     wl ? wl.btn : null, wl ? wl.box : null, title, text,
     sep ? null : jaBtn, sep ? null : jaBox,
-    block && story.quiz ? quizSection() : null,
+    ex ? interviewExtras(ex) : null,
+    story.quiz ? quizSection() : null,
     one ? null : nav].filter(Boolean));
   main.scrollTop = 0;
   const on = chips.querySelector('[aria-pressed="true"]');
@@ -572,6 +583,31 @@ function wordList() {
 }
 
 /* ---- TOEFL対策：確認問題 ---- */
+/* ---- 面接シリーズ：答え方の型（色分け）・使えるフレーズ・自分の答えを作るテンプレート ---- */
+const PART = { concl: "結論", reason: "理由", example: "具体例", school: "学校とのつながり" };
+function interviewExtras(x) {
+  const chip = (k) => el("span", { class: "part-chip part-" + k, text: PART[k] });
+  const struct = el("section", { class: "iv-sec" },
+    el("h2", { text: "答え方の型" }),
+    el("p", { class: "iv-lead" }, "ケンの答えを、", ...["concl", "reason", "example", "school"].flatMap((k, i) => i ? ["・", chip(k)] : [chip(k)]), " に分けて、色で示しています。"),
+    ...x.struct.map((s) => el("div", { class: "iv-card" },
+      el("p", { class: "iv-q", lang: "en" }, "Q. " + s.q), el("p", { class: "iv-qja", text: s.q_ja }),
+      s.note ? el("p", { class: "iv-note", text: s.note }) : null,
+      el("ol", { class: "iv-rows" }, s.rows.map(([k, t]) => el("li", { class: "iv-row part-" + k }, chip(k), el("span", { class: "iv-t", lang: "en", text: t })))))));
+  const phrases = el("section", { class: "iv-sec" },
+    el("h2", { text: "使えるフレーズ" }),
+    el("dl", { class: "iv-phr" }, x.phrases.flatMap(([en, ja]) => [el("dt", { lang: "en", text: en }), el("dd", { text: ja })])));
+  // ___ を空らんの線にして見せる（入力はしない。ノートや声に出して答えを作る）
+  const blanks = (t) => t.split("___").flatMap((p, i) => i ? [el("span", { class: "iv-blank", "aria-label": "空らん" }), p] : [p]);
+  const tmpl = el("section", { class: "iv-sec" },
+    el("h2", { text: "自分の答えを作ろう" }),
+    el("p", { class: "iv-lead", text: "空らんに自分のことを入れて、声に出して言ってみましょう。長くなくてOK。自分の言葉で話すことが大切です。" }),
+    ...x.templates.map((t) => el("div", { class: "iv-card" },
+      el("p", { class: "iv-q", lang: "en" }, "Q. " + t.q),
+      el("p", { class: "iv-tmpl", lang: "en" }, ...blanks(t.t)))));
+  return el("div", { class: "iv" }, struct, phrases, tmpl);
+}
+
 const QTYPE = { goal: "文章の目的", purpose: "筆者の意図", main: "主な内容", detail: "内容の確認", vocab: "単語の意味", infer: "推測", not: "あてはまらないもの", ctw: "単語を完成させる（Complete the Words）" };
 function quizSection() {
   const wrap = el("section", { class: "quiz" });
@@ -592,7 +628,7 @@ function quizSection() {
       score.scrollIntoView({ behavior: "smooth", block: "nearest" });
     };
     wrap.replaceChildren(
-      el("h2", { text: "確認問題（TOEFL形式）" }),
+      el("h2", { text: story.block ? "確認問題（TOEFL形式）" : "確認クイズ" }),
       el("p", { class: "q-lead", text: "本文の内容について答えましょう。問題文の横の訳ボタンで、問題と選択肢の日本語訳が見られます。" }),
       ...story.quiz.map((q, i) => (q.type === "ctw" ? ctwItem : mcItem)(q, i, done)), score);
   };
