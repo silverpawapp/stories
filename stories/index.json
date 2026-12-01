@@ -736,6 +736,51 @@
       "meta": "約120語・確認問題3問",
       "titleTr": "科学クラブの見学",
       "subtitleTr": "日常の文章：メール"
+    },
+    {
+      "id": "interview1",
+      "series": "interview",
+      "level": 1,
+      "subject": "面接",
+      "subjectKey": "interview",
+      "title": "About Me",
+      "subtitle": "Boarding School Interview, Part 1",
+      "titleJa": "寮制高校の面接①　自分について（会話）",
+      "short": "面接①",
+      "chapters": 1,
+      "meta": "会話（約3分）・答え方の型・クイズ",
+      "titleTr": "自分について",
+      "subtitleTr": "寮制高校の面接　その1"
+    },
+    {
+      "id": "interview2",
+      "series": "interview",
+      "level": 1,
+      "subject": "面接",
+      "subjectKey": "interview",
+      "title": "My Studies and Dreams",
+      "subtitle": "Boarding School Interview, Part 2",
+      "titleJa": "寮制高校の面接②　勉強と将来（会話）",
+      "short": "面接②",
+      "chapters": 1,
+      "meta": "会話（約3分）・答え方の型・クイズ",
+      "titleTr": "勉強と将来の夢",
+      "subtitleTr": "寮制高校の面接　その2"
+    },
+    {
+      "id": "interview3",
+      "series": "interview",
+      "level": 1,
+      "subject": "面接",
+      "subjectKey": "interview",
+      "title": "Why This School",
+      "subtitle": "Boarding School Interview, Part 3",
+      "titleJa": "寮制高校の面接③　なぜこの学校か（会話）",
+      "short": "面接③",
+      "chapters": 1,
+      "meta": "会話（約3分）・答え方の型・クイズ",
+      "titleTr": "なぜこの学校なのか",
+      "subtitleTr": "寮制高校の面接　その3"
     }
   ]
 }
