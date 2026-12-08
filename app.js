@@ -305,6 +305,9 @@ function showChapter() {
 
   // プレーヤー
   ui.play = el("button", { class: "play", type: "button", disabled: true, onclick: togglePlay, text: "▶ 再生" });
+  // 5秒もどる（聞きのがした所をすぐ聞き直す）
+  ui.back = el("button", { class: "back5", type: "button", disabled: true, "aria-label": "5秒もどる", text: "↺ 5秒もどる",
+    onclick: () => { audio.currentTime = Math.max(0, audio.currentTime - 5); if (ui.seek) { ui.seek.value = String(audio.currentTime); ui.cur.textContent = fmt(audio.currentTime); } } });
   ui.seek = el("input", { class: "seek", type: "range", min: "0", max: "0", step: "0.1", value: "0", disabled: true, "aria-label": "再生する位置" });
   ui.cur = el("span", { text: "0:00" });
   ui.dur = el("span", { text: "--:--" });
@@ -322,8 +325,9 @@ function showChapter() {
   const player = el("div", { class: "player" },
     el("div", { class: "player-box" }, ui.play,
       el("div", { class: "seek-wrap" }, ui.seek, el("div", { class: "time" }, ui.cur, ui.dur)),
-      el("div", { class: "speeds", role: "group", "aria-label": "再生の速さ" },
-        el("span", { class: "speeds-label", text: "速さ" }), speedBtns)),
+      el("div", { class: "player-row2" }, ui.back,
+        el("div", { class: "speeds", role: "group", "aria-label": "再生の速さ" },
+          el("span", { class: "speeds-label", text: "速さ" }), speedBtns))),
     ui.msg);
 
   // 本文
@@ -761,6 +765,7 @@ audio.addEventListener("loadedmetadata", () => {
   ui.seek.max = String(audio.duration || 0);
   ui.seek.disabled = false;
   ui.play.disabled = false;
+  if (ui.back) ui.back.disabled = false;
   ui.dur.textContent = fmt(audio.duration);
   ui.msg.hidden = true;
 });
@@ -776,6 +781,7 @@ audio.addEventListener("error", () => {
   if (!ui.msg || !audio.getAttribute("src")) return;
   ui.play.disabled = true;
   ui.seek.disabled = true;
+  if (ui.back) ui.back.disabled = true;
   ui.msg.hidden = false;
   ui.msg.textContent = navigator.onLine
     ? "このチャプターの音声は、まだありません。"
