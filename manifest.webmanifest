@@ -1,13 +1,13 @@
 {
-  "name": "きょうの予定",
-  "short_name": "きょうの予定",
+  "name": "英語で聞くストーリー",
+  "short_name": "英語で聞く",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#f4f6fa",
-  "theme_color": "#f4f6fa",
+  "orientation": "any",
+  "background_color": "#edf0f5",
+  "theme_color": "#edf0f5",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
