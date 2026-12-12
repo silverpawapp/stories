@@ -1,819 +1,921 @@
-/* 英語で聞くストーリー */
+/* きょうの予定 — 放課後・休日の予定ボード（試作 第1版）
+   データはこの端末の中（localStorage）だけに保存する。 */
 "use strict";
 
-const $ = (s, r = document) => r.querySelector(s);
-const main = $("#main");
-const backBtn = $("#backBtn");
-const where = $("#where");
-const APP_NAME = "英語で聞くストーリー";
-
-let stories = [];          // stories/index.json
-let story = null;          // 開いているお話（story.json）
-let storyBase = "";        // "stories/einstein/"
-let storyInfo = null;      // stories/index.json の、開いているお話の行
-let chIndex = 0;           // 開いているチャプター（0から）
-const audio = new Audio();
-audio.preload = "metadata";
-const SPEEDS = [0.8, 1.0, 1.2];
-let speed = parseFloat(store("speed"));
-if (!SPEEDS.includes(speed)) speed = 1.0;
-function applySpeed() {
-  audio.defaultPlaybackRate = speed;
-  audio.playbackRate = speed;
-  try { audio.preservesPitch = true; } catch (e) {}
-}
-
-/* ---- 小さな道具 ---- */
-function el(tag, attrs = {}, ...kids) {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === "class") e.className = v;
-    else if (k === "text") e.textContent = v;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (v !== false && v != null) e.setAttribute(k, v === true ? "" : v);
-  }
-  for (const c of kids.flat()) if (c != null) e.append(c);
-  return e;
-}
-function store(key, val) {
-  try {
-    if (val === undefined) return localStorage.getItem(key);
-    localStorage.setItem(key, val);
-  } catch (e) { return null; }
-}
-function fmt(t) {
-  if (!isFinite(t) || t < 0) t = 0;
-  const m = Math.floor(t / 60), s = Math.floor(t % 60);
-  return m + ":" + String(s).padStart(2, "0");
-}
-async function getJSON(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(url + " " + r.status);
-  return r.json();
-}
-
-/* ---- ホーム（2つのコーナー）と一覧 ---- */
-// section："home"＝ホーム、"stories"＝お話読み聞かせ、"toefl"＝TOEFL対策
-const SECTIONS = { stories: "お話読み聞かせ", toefl: "TOEFL対策" };
-let section = "home";
-const inSection = (s, sec) => (s.section || "stories") === sec;
-
-async function loadIndex() {
-  if (!stories.length) stories = (await getJSON("stories/index.json")).stories;
-}
-function startPage(title, back) {
-  stopAudio();
-  story = null;
-  backBtn.hidden = !back;
-  where.textContent = title;
-  document.title = title === APP_NAME ? APP_NAME : title + "｜" + APP_NAME;
-  main.replaceChildren(el("p", { class: "muted small", text: "読みこみ中…" }));
-}
-function loadError() {
-  main.replaceChildren(el("p", { text: "一覧を読みこめませんでした。電波のある所で開き直してください。" }));
-}
-
-// 入口のピクトグラム（線だけのシンプルな絵。色は CSS の color に合わせる）
-const PICTO = {
-  stories: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z"/><path d="M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/></svg>',
-  toefl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 2.5 9 2.5 12 0v-5"/><path d="M22 10v6"/></svg>',
+/* ===== 予定の種類 ===== */
+const TYPES = {
+  koku:   { label: "国語", cat: "study", c: "#d0574b", bg: "#fbe3e0" },
+  suu:    { label: "数学", cat: "study", c: "#3b6fd1", bg: "#dfe9fb" },
+  ri:     { label: "理科", cat: "study", c: "#3a9a55", bg: "#dcf1e1" },
+  sha:    { label: "社会", cat: "study", c: "#c07a2a", bg: "#f8e8d2" },
+  ei:     { label: "英語", cat: "study", c: "#7d55c7", bg: "#ebe2f8" },
+  eiapp:  { label: "英単語・リスニング", cat: "study", c: "#b04fb0", bg: "#f6e1f6" },
+  jukuhw: { label: "塾の宿題", cat: "study", c: "#2a8f8f", bg: "#d8f0f0" },
+  gakuhw: { label: "学校の宿題", cat: "study", c: "#4a5aa8", bg: "#e1e5f5" },
+  juku:   { label: "塾", cat: "juku", c: "#1f2937", bg: "#4b5563" },
+  moshi:  { label: "模試", cat: "juku", c: "#1f2937", bg: "#4b5563" },
+  move:   { label: "移動・準備", cat: "fixed", c: "#b8bec8", bg: "#eef0f3" },
+  meal:   { label: "ごはん", cat: "fixed", c: "#d4a900", bg: "#fff4c7" },
+  bath:   { label: "お風呂", cat: "fixed", c: "#3aa0c8", bg: "#dcf2fb" },
+  brk:    { label: "休憩", cat: "fixed", c: "#9bb59b", bg: "#f1f6f1" },
+  tv:     { label: "テレビ", cat: "fun", c: "#c0508a", bg: "#fbe3ef" },
+  pc:     { label: "パソコン", cat: "fun", c: "#d0703a", bg: "#fde8dc" },
+  cook:   { label: "料理", cat: "fun", c: "#b8860b", bg: "#fff0d6" },
+  free:   { label: "自由時間", cat: "fun", c: "#5a9a5a", bg: "#e6f4e6" },
+  custom: { label: "＋ほかの予定", cat: "fun", c: "#5b7083", bg: "#e7edf2" },
 };
-function picto(sec, cls) {
-  const sp = el("span", { class: cls + " pic-" + sec, "aria-hidden": "true" });
-  sp.innerHTML = PICTO[sec];
-  return sp;
-}
+const STUDY = ["koku", "suu", "ri", "sha", "ei", "eiapp", "jukuhw", "gakuhw"];
+const OTHER = ["juku", "tv", "pc", "cook", "free", "custom"];
+const STEP = 15;           // 15分きざみ
+const UNIT = 30;           // 置くときは30分
+const esc = (x) => String(x).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const DOW = ["日", "月", "火", "水", "木", "金", "土"];
 
-async function showHome() {
-  section = "home";
-  startPage(APP_NAME, false);
-  try { await loadIndex(); } catch (e) { return loadError(); }
-  const n = (sec) => stories.filter((s) => inSection(s, sec) && !s.guide).length;   // コツのページは数えない
-  const goBtn = (sec, desc, unit) => el("button", { class: "sec-btn sec-" + sec, type: "button", onclick: () => showList(sec) },
-    picto(sec, "sec-mark"),
-    el("span", { class: "sec-txt" },
-      el("span", { class: "sec-name", text: SECTIONS[sec] }),
-      el("span", { class: "sec-desc", text: desc }),
-      el("span", { class: "sec-count", text: n(sec) + unit })),
-    el("span", { class: "sec-go", "aria-hidden": "true", text: "＞" }));
-  const step = (t) => el("li", { text: t });
-  main.replaceChildren(
-    el("p", { class: "home-lead", text: "英語の音声を聞きながら読む、英語の練習アプリです。目的に合わせて、2つのコーナーから選んでください。" }),
-    goBtn("stories", "物語・偉人へのインタビュー・会話。楽しく聞いて、読む力と聞く力をのばします。", "話"),
-    goBtn("toefl", "理科や社会など、学校で習う内容を短い英文で。教科の単語を覚え、TOEFLと同じ形の問題でたしかめます。", "ブロック"),
-    el("section", { class: "howto" },
-      el("h2", { text: "このアプリの活用方法" }),
-      el("h3", {}, picto("stories", "h3-pic"), "お話読み聞かせ"),
-      el("ol", {},
-        step("音声を流しながら、英語の文字を目で追いましょう。速いと感じたら 0.8倍に。"),
-        step("わからない単語は、色の付いた単語をタップして確かめます。日本語訳は、最後の答え合わせに使いましょう。"),
-        step("同じお話を何回も聞くと、聞き取れる部分がふえていきます。慣れたら音声のすぐあとについて声に出して読み、1.2倍にも挑戦。"),
-        step("「ちょっとむずかしい」くらいのレベルを選び、1日1チャプターでも毎日つづけましょう。")),
-      el("h3", {}, picto("toefl", "h3-pic"), "TOEFL対策"),
-      el("ol", {},
-        step("まず音声を1回聞きながら、英語の文字を目で追います。正しい発音を先に耳に入れておくと、まちがった読み方で覚えずにすみます。"),
-        step("次に、音声なしで自分で読みます。知らない単語があっても止まらず、前後の文から意味を考えましょう（TOEFLの本番と同じ読み方）。"),
-        step("色の付いた単語をタップして確かめます。緑はその教科の単語、紫はどの教科の文章にもよく出る単語です。"),
-        step("意味がとれない段落だけ、段落の最後の訳ボタンで確かめます。"),
-        step("もう一度音声を流し、音声のすぐあとについて声に出して読んでみましょう。"),
-        step("題名の下の「このお話の単語リスト」で単語を復習します。特に紫の単語は、TOEFLのいろいろな文章に出てくるので優先して覚えましょう。"),
-        step("最後に確認問題に答えます。まちがえた問題は解説を読み、本文のどこに答えがあるか探しましょう。")),
-      el("p", { class: "howto-note", text: "TOEFL対策の文章は、日本の学校で習う内容をもとにしています。内容を日本語で知っているので、英語そのものに集中できます。" })),
-    el("div", { class: "credit" },
-      el("p", { text: "お話は英語学習のために作ったフィクションです。偉人へのインタビューや登場人物の会話は、史実や言い伝えをもとに想像して書いたもので、本人が実際に話した言葉ではありません。" }),
-      el("p", { text: "色を付けた単語は、英検3級（中学卒業程度）より上を目安に選んでいます。英検は公益財団法人 日本英語検定協会の登録商標です。このアプリは日本英語検定協会とは関係ありません。" }),
-      el("p", { text: "TOEFL は ETS の登録商標です。このアプリは ETS とは関係ありません。確認問題は、TOEFL iBT の問題の形を参考にして作った練習問題です。" }),
-      el("p", { text: "単語のレベルは CEFR-J Wordlist Version 1.5（東京外国語大学 投野由紀夫 編）を参考にしています。" }),
-      el("p", { text: "日本語訳と単語の説明は、学習の参考として作ったものです。" })));
-  main.scrollTop = 0;
-}
-
-function storyCard(s) {
-  // TOEFL対策：小さなカード（教科の頭文字＋番号のしるしと、英語の題名だけ）
-  if (s.section === "toefl") {
-    const mark = s.guide ? "コツ" : ({ sci: "理", soc: "社", math: "数", daily: "日" })[s.subjectKey] || (s.subject || "").slice(0, 1);
-    const num = s.guide ? "" : (s.code || "").slice(-2);
-    return el("button", { class: "story-btn compact", type: "button", onclick: () => openStory(s), "aria-label": (s.guide ? "コツ" : s.subject + num) + "　" + s.title },
-      el("span", { class: "subj-badge mini subj-" + (s.subjectKey || "x"), "aria-hidden": "true", text: mark + num }),
-      el("span", { class: "t", lang: s.guide ? "ja" : "en", text: s.guide ? s.titleJa : s.title }));
-  }
-  const badge = s.subject ? el("span", { class: "subj-badge subj-" + (s.subjectKey || "x"), "aria-hidden": "true", text: s.subject }) : null;
-  return el("button", { class: "story-btn", type: "button", onclick: () => openStory(s) },
-    s.icon ? el("img", { class: "story-icon", src: s.icon, alt: "", width: "88", height: "88" }) : badge,
-    el("div", { class: "story-txt" },
-      el("div", { class: "t", lang: "en", text: s.title }),
-      s.subtitle ? el("div", { class: "sub", lang: "en", text: s.subtitle }) : null,
-      el("div", { class: "j", text: s.titleJa }),
-      el("div", { class: "meta muted", text: s.meta || `${s.chapters}チャプター` })));
-}
-
-async function showList(sec) {
-  section = sec;
-  startPage(SECTIONS[sec], true);
-  try { await loadIndex(); } catch (e) { return loadError(); }
-  const toefl = sec === "toefl";
-  // stories：level 1＝初級、2＝中級、3＝上級　／　toefl：step 1〜3
-  const GROUPS = toefl ? [
-    [1, "ステップ1", "英検3級〜準2級。約100語の短い文章"],
-    [2, "ステップ2", "英検準2級〜2級。約150語"],
-    [3, "ステップ3", "英検2級〜準1級。約200語の文章と、メール・お知らせなど日常の文章。TOEFLと同じ形の問題"],
-  ] : [
-    [1, "初級", "短い会話。文が短く、やさしい単語が中心"],
-    [2, "中級", "少し長い会話や、章に分かれた文章"],
-    [3, "上級", "難しい単語が多い会話や、長い文章"],
-  ];
-  const mine = stories.filter((s) => inSection(s, sec));
-  // シリーズ（面接練習など）は、レベルのまとまりとは別に、いちばん最後に出す
-  const SERIES = { interview: ["シリーズ：寮制高校の面接", "Boarding School Interview。面接でよく聞かれる質問と、答え方の型を会話で練習します"] };
-  const series = toefl ? [] : Object.entries(SERIES).flatMap(([key, [name, note]]) => {
-    const items = mine.filter((s) => s.series === key);
-    if (!items.length) return [];
-    return [el("h2", { class: "level lv-series" }, el("span", { class: "level-name", text: name }),
-      el("span", { class: "level-note", text: note })), ...items.map(storyCard)];
-  });
-  const list = GROUPS.flatMap(([lv, name, note]) => {
-    const items = mine.filter((s) => !s.series && ((toefl ? s.step : s.level) || 2) === lv);
-    if (!items.length) return [];
-    return [el("h2", { class: "level lv" + lv }, el("span", { class: "level-name", text: name }),
-      el("span", { class: "level-note", text: note })), ...items.map(storyCard)];
-  }).concat(series);
-  // TOEFL対策の進め方（ホームの活用方法と同じ順番）
-  const FLOW = ["聞く", "読む", "単語を確認", "訳を確認", "もう一度聞いて声に出す", "単語リスト", "確認問題"];
-  const flow = toefl ? el("div", { class: "flow-box" },
-    el("p", { class: "flow-title", text: "1つの文章の進め方" }),
-    el("ol", { class: "flow" }, FLOW.map((t, i) => el("li", {},
-      el("span", { class: "flow-pill" }, el("span", { class: "flow-n", text: String(i + 1) }), el("span", { text: t })))))) : null;
-  const help = toefl
-    ? el("div", { class: "help" },
-      el("p", {}, "色の付いた単語をタップすると意味が出ます。",
-        el("span", { class: "w w-subj", style: "cursor:default", text: "緑" }), "＝その教科の単語、",
-        el("span", { class: "w w-acad", style: "cursor:default", text: "紫" }), "＝どの教科にもよく出る単語。"),
-      el("p", {}, "段落の最後の", helpBubble(), "を押すと、その段落の日本語訳が出ます。題名の下のボタンで単語リスト、本文のあとに確認問題があります。"))
-    : el("div", { class: "help" },
-      el("p", {}, "色の付いた単語（",
-        el("span", { class: "w", style: "cursor:default", text: "example" }),
-        "）をタップすると、その文での意味が出ます。"),
-      el("p", {}, "会話のお話では、せりふの横の", helpBubble(),
-        "を押すと、そのせりふの日本語訳が出ます。ほかのお話では、チャプターの最後の「日本語訳を見る」で訳が出ます。"));
-  const empty = list.length ? null : el("p", { class: "empty-msg", text: "まだここに表示できる文章がありません。少したってから開き直してください。" });
-  main.replaceChildren(...[flow, help, ...list, empty].filter(Boolean));
-  main.scrollTop = 0;
-}
-
-/* ---- お話を開く ---- */
-async function openStory(s) {
-  if (s.guide) return openGuide(s);
-  storyBase = "stories/" + s.id + "/";
-  storyInfo = s;
-  main.replaceChildren(el("p", { class: "muted small", text: "読みこみ中…" }));
-  try {
-    story = await getJSON(storyBase + "story.json");
-  } catch (e) {
-    main.replaceChildren(el("p", { text: "お話を読みこめませんでした。電波のある所で開き直してください。" }));
-    return;
-  }
-  backBtn.hidden = false;
-  where.textContent = s.short || s.titleJa;
-  document.title = s.title + "｜" + APP_NAME;
-  const saved = parseInt(store("ch:" + s.id), 10);
-  chIndex = Number.isInteger(saved) && saved >= 0 && saved < story.chapters.length ? saved : 0;
-  showChapter();
-}
-
-/* ---- コツのページ（音声・問題なし。stories/<id>/guide.json） ---- */
-// コツのページのアイコン（線だけのシンプルな絵。24×24）
-const GICON = {
-  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
-  map: '<path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>',
-  book: '<path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z"/><path d="M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/>',
-  search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-5-5"/>',
-  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
-  note: '<path d="M5 3h10l4 4v14H5z"/><path d="M8 11h8M8 15h8M8 7h4"/>',
-  sign: '<path d="M12 3v18"/><path d="M5 6h11l3 3-3 3H5z"/>',
-  skip: '<path d="M5 5l8 7-8 7z"/><path d="M14 5l6 7-6 7"/>',
-  finger: '<path d="M4 12h10"/><path d="M10 7l5 5-5 5"/><circle cx="19" cy="12" r="2"/>',
-  cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.5 7.5L20 18M8.5 16.5L20 6"/>',
-  shape: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="8.5" y="15" width="7" height="6" rx="1"/><path d="M10 7h4M12 10v5"/>',
-  key: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v3"/>',
-  swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>',
-  eraser: '<path d="M16 4l5 5-10 10H6l-3-3z"/><path d="M11 9l5 5M9 20h12"/>',
-  warn: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.5"/>',
+/* ===== 保存 ===== */
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("kyou-" + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("kyou-" + k, JSON.stringify(v)); } catch (e) { toast("保存できませんでした"); } },
 };
-function gicon(name, cls) {
-  const sp = el("span", { class: cls || "g-ic", "aria-hidden": "true" });
-  sp.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + (GICON[name] || "") + "</svg>";
-  return sp;
+const DEFAULT_SETTINGS = {
+  studyMin: 120, jukuStudyMin: 60,
+  wdStart: "17:00", wdEnd: "22:00",   // 平日（学校の日）の時間帯。年度ごとに確認する（wdStart は土日を学校の日にしたとき用）
+  wdStartByDow: { 1: "17:00", 2: "16:00", 3: "16:00", 4: "17:00", 5: "17:00" }, // 曜日ごとの開始
+  juku: [ // 初期の塾（火・木・金）
+    { dow: 2, start: "16:30", end: "17:30" },
+    { dow: 4, start: "19:30", end: "20:30" },
+    { dow: 5, start: "20:00", end: "21:00" },
+  ],
+  dinner: { start: "18:30", dur: 30 },
+  lunch: { start: "12:00", dur: 45 },
+  bath: { start: "20:30", dur: 30 },
+  screenLimit: 60,
+  daily: ["suu", "ei", "eiapp"],   // 毎日やる科目（自動で1コマずつ入る。3つまで）
+};
+let S = Object.assign({}, DEFAULT_SETTINGS, store.get("settings", {}));
+const needRangeMigrate = !firstRunCheck() && !(store.get("settings", {}) || {}).wdStartByDow; // 曜日ごとの開始ができる前の版から
+function firstRunCheck() { return !store.get("settings", null); }
+S.wdStartByDow = Object.assign({}, DEFAULT_SETTINGS.wdStartByDow, S.wdStartByDow || {});
+const firstRun = !store.get("settings", null);
+
+/* ===== 時間の道具 ===== */
+const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+const fmt = (m) => Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0");
+const dur = (m) => (m >= 60 ? Math.floor(m / 60) + "時間" : "") + (m % 60 ? (m % 60) + "分" : (m ? "" : "0分"));
+const ymd = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const today0 = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const mondayOf = (d) => addDays(d, -((d.getDay() + 6) % 7));
+let uid = Date.now();
+const newId = () => "b" + (uid++).toString(36);
+
+/* ===== 1日のデータ ===== */
+function isOff(date, rec) {
+  if (rec && typeof rec.holiday === "boolean") return rec.holiday;
+  return date.getDay() === 0 || date.getDay() === 6;
 }
-async function openGuide(s) {
-  stopAudio();
-  main.replaceChildren(el("p", { class: "muted small", text: "読みこみ中…" }));
-  let g;
-  try {
-    g = await getJSON("stories/" + s.id + "/guide.json");
-  } catch (e) {
-    main.replaceChildren(el("p", { text: "ページを読みこめませんでした。電波のある所で開き直してください。" }));
-    return;
+const wdStartOf = (dow) => S.wdStartByDow[dow] || S.wdStart;
+function range(date, rec) { return isOff(date, rec) ? [9 * 60, 22 * 60] : [toMin(wdStartOf(date.getDay())), toMin(S.wdEnd)]; }
+/* 学校の日の時間帯の入力欄（曜日ごとの開始＋共通の終わり） */
+function rangeFields() {
+  return [1, 2, 3, 4, 5].map((d) => `<div class="frow"><label>${DOW[d]}曜の開始</label><input type="time" step="900" data-r="${d}" value="${wdStartOf(d)}"></div>`).join("")
+    + `<div class="frow"><label>終わり（毎日）</label><input type="time" step="900" data-r="end" value="${S.wdEnd}"></div>`;
+}
+function readRange(el) {
+  const by = {}, end = el.querySelector("[data-r=end]").value;
+  for (const d of [1, 2, 3, 4, 5]) {
+    const v = el.querySelector(`[data-r="${d}"]`).value;
+    if (!(v && end && toMin(end) > toMin(v))) { toast(`${DOW[d]}曜の時間帯を確かめてね（終わりが始まりより後）`); return null; }
+    by[d] = v;
   }
-  story = { guide: true };   // もどるボタンで一覧にもどるため
-  storyInfo = s;
-  backBtn.hidden = false;
-  where.textContent = s.short || s.titleJa;
-  document.title = g.title + "｜" + APP_NAME;
-  // 例の表（英語と日本語の組）
-  const exList = (ex, title) => el("div", { class: "tip-exw" }, title ? el("p", { class: "tip-ex-title", text: title }) : null,
-    el("dl", { class: "tip-ex" }, ex.flatMap(([a, b]) => [el("dt", { text: a }), el("dd", { text: b })])));
-  // コツ1つ（アイコン＋見出し＋説明）
-  const item = (it) => el("div", { class: "tip" + (it.icon === "warn" ? " tip-warn" : "") },
-    it.icon ? gicon(it.icon, "tip-ic") : null,
-    el("div", { class: "tip-main" },
-      el("h3", { class: "tip-t", text: it.t }),
-      el("p", { class: "tip-d", text: it.d }),
-      it.ex ? exList(it.ex, it.exTitle) : null));
-  // 流れ（番号＋アイコン＋矢印）
-  const flow = (steps) => el("ol", { class: "gflow" }, steps.map((st, i) => el("li", { class: "gflow-step" },
-    el("div", { class: "gflow-badge" }, el("span", { class: "gflow-n", text: String(i + 1) }), gicon(st.icon, "gflow-ic")),
-    el("div", { class: "gflow-txt" }, el("p", { class: "gflow-t", text: st.t }), el("p", { class: "gflow-d", text: st.d })))));
-  // 表（問題の種類ごとのコツ）。スマホでは1行ずつカードの形で見せる
-  const table = (sec) => el("div", { class: "gtable" }, sec.rows.map((r) => el("div", { class: "gtable-row" },
-    el("p", { class: "gtable-q" }, ...r[0].split("\n").flatMap((t, k) => k ? [el("br"), el("span", { class: "gtable-en", lang: "en", text: t })] : [t])),
-    el("p", { class: "gtable-c" }, el("span", { class: "gtable-k", text: sec.head[1] }), r[1]),
-    el("p", { class: "gtable-c" }, el("span", { class: "gtable-k", text: sec.head[2] }), r[2]))));
-  main.replaceChildren(el("article", { class: "guide" },
-    el("h2", { class: "guide-title", text: g.title }),
-    el("p", { class: "guide-lead", text: g.lead }),
-    ...g.sections.map((sec) => el("section", { class: "guide-sec" }, el("h2", { text: sec.h }),
-      sec.type === "flow" ? flow(sec.steps) : sec.type === "table" ? table(sec) : sec.items.map(item))),
-    g.note ? el("p", { class: "guide-note muted", text: g.note }) : null));
-  main.scrollTop = 0;
+  return { by, end };
 }
+const MAX_JUKU = 5;
+const fiscalYear = (d) => (d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1); // 4月はじまり
 
-/* ---- チャプターの画面 ---- */
-let ui = {};
-function showChapter() {
-  stopAudio();
-  seenWords = new Set();
-  const ch = story.chapters[chIndex];
-  store("ch:" + story.id, String(chIndex));
+function loadDay(date) {
+  const key = "day-" + ymd(date);
+  let rec = store.get(key, null);
+  if (!rec) { rec = { blocks: [] }; makeAuto(date, rec); store.set(key, rec); }
+  else if (ymd(date) >= ymd(today0()) && !sameSet(rec.seeded, dailyFor(date))) {
+    makeAuto(date, rec); store.set(key, rec); // 毎日やる科目を変えたとき
+  }
+  return rec;
+}
+function saveDay() { store.set("day-" + ymd(cur), day); }
 
-  // チャプターの切り替え
-  const chips = el("div", { class: "chips", role: "group", "aria-label": "チャプター" },
-    story.chapters.map((c, i) => el("button", {
-      class: "chip", type: "button", "aria-pressed": String(i === chIndex),
-      "aria-label": "チャプター" + c.n, text: String(c.n),
-      onclick: () => { if (i !== chIndex) { chIndex = i; showChapter(); } },
-    })));
-
-  // プレーヤー
-  ui.play = el("button", { class: "play", type: "button", disabled: true, onclick: togglePlay, text: "▶ 再生" });
-  // 5秒もどる（聞きのがした所をすぐ聞き直す）
-  ui.back = el("button", { class: "back5", type: "button", disabled: true, "aria-label": "5秒もどる", text: "↺ 5秒もどる",
-    onclick: () => { audio.currentTime = Math.max(0, audio.currentTime - 5); if (ui.seek) { ui.seek.value = String(audio.currentTime); ui.cur.textContent = fmt(audio.currentTime); } } });
-  ui.seek = el("input", { class: "seek", type: "range", min: "0", max: "0", step: "0.1", value: "0", disabled: true, "aria-label": "再生する位置" });
-  ui.cur = el("span", { text: "0:00" });
-  ui.dur = el("span", { text: "--:--" });
-  ui.msg = el("div", { class: "audio-msg", hidden: true });
-  ui.seek.addEventListener("input", () => { ui.dragging = true; ui.cur.textContent = fmt(+ui.seek.value); });
-  ui.seek.addEventListener("change", () => { audio.currentTime = +ui.seek.value; ui.dragging = false; });
-  const speedBtns = SPEEDS.map((v) => el("button", {
-    class: "speed", type: "button", "aria-pressed": String(v === speed), "aria-label": v + "倍の速さ",
-    text: v.toFixed(1) + "×",
-    onclick: () => {
-      speed = v; store("speed", String(v)); applySpeed();
-      speedBtns.forEach((b, i) => b.setAttribute("aria-pressed", String(SPEEDS[i] === speed)));
-    },
-  }));
-  const player = el("div", { class: "player" },
-    el("div", { class: "player-box" }, ui.play,
-      el("div", { class: "seek-wrap" }, ui.seek, el("div", { class: "time" }, ui.cur, ui.dur)),
-      el("div", { class: "player-row2" }, ui.back,
-        el("div", { class: "speeds", role: "group", "aria-label": "再生の速さ" },
-          el("span", { class: "speeds-label", text: "速さ" }), speedBtns))),
-    ui.msg);
-
-  // 本文
-  // Chapter 1 の音声は、お話の題名と副題から読み上げるので、本文の上にも出す
-  const talk = !!story.dialogue;
-  const block = !!story.block;   // TOEFL対策：1文ごとに訳ボタン
-  const storyTr = storyInfo && storyInfo.titleTr ? storyInfo.titleTr + (storyInfo.subtitleTr ? "　" + storyInfo.subtitleTr : "") : "";
-  const storyTrBox = (talk || block) && storyTr ? trBox(storyTr) : null;
-  const storyHead = chIndex === 0 ? el("div", { class: "story-head", lang: "en" },
-    el("div", { class: "story-title" }, story.title, storyTrBox ? trBtn(storyTrBox) : null),
-    story.subtitle ? el("div", { class: "story-sub", text: story.subtitle }) : null, storyTrBox) : null;
-  const chTrBox = talk && ch.titleJa ? trBox(ch.titleJa) : null;
-  const title = ch.title.length ? el("div", { class: "ch-title", lang: "en" },
-    el("span", { class: "num", text: "Chapter " + ch.n }), ...segs(ch.title), chTrBox ? trBtn(chTrBox) : null, chTrBox) : null;
-  const speakers = [];
-  // 長い名前は、札だけ頭文字で短くする（本文と音声はそのまま）
-  const SHORT_WHO = { "Nightingale": "N.", "Hokusai": "H.", "Mr. Brown": "Mr. B", "Ms. Brown": "Ms. B" };
-  // TOEFL対策：1文ずつのデータを段落にまとめ、段落ごとに訳ボタンを付ける（pstart＝段落が始まる文の番号）
-  const paragraphs = () => {
-    const starts = [0, ...(story.pstart || []), ch.paras.length];
-    const out = [];
-    for (let k = 0; k + 1 < starts.length; k++) {
-      const idx = [];
-      for (let i = starts[k]; i < starts[k + 1]; i++) idx.push(i);
-      if (!idx.length) continue;
-      // 式の行（$ で書いた行）は、黒板のように1行で見せる
-      if (idx.length === 1 && (story.eqs || []).includes(idx[0])) {
-        const fig = story.figs && story.figs[String(idx[0])];
-        out.push(fig ? figure(fig) : el("div", { class: "eq" }, ...segs(ch.paras[idx[0]])));
-        continue;
-      }
-      const body = idx.flatMap((i, n) => (n ? [document.createTextNode(" "), ...segs(ch.paras[i])] : segs(ch.paras[i])));
-      const ja = idx.map((i) => ch.ja[i] || "").join("");
-      const box = ja ? trBox(ja) : null;
-      out.push(el("p", { class: "para" }, ...body, box ? trBtn(box) : null, box));
-    }
-    return out;
-  };
-  const line = (p, i) => {
-    const m = talk && typeof p[0] === "string" && /^([A-Z][A-Za-z. ]*): $/.exec(p[0]);
-    if (!m) return el("p", {}, ...segs(p));
-    if (!speakers.includes(m[1])) speakers.push(m[1]);
-    // 訳の「オオカミ：」などの話し手の部分は、札があるので取る
-    const ja = (ch.ja[i] || "").replace(/^[^：「]{1,8}：/, "");
-    const box = ja ? trBox(ja) : null;
-    return el("p", { class: "line" }, el("span", { class: "who who" + (speakers.indexOf(m[1]) % 2), text: SHORT_WHO[m[1]] || m[1], title: m[1] }),
-      el("span", { class: "say" }, ...segs(p.slice(1)), box ? trBtn(box) : null, box));
-  };
-  // 日常の文章（Daily Life）：メールやお知らせの見た目のカードに入れる（story.doc）
-  const docCard = (d) => {
-    const head = d.kind === "email" && d.head ? el("div", { class: "doc-head" },
-      d.head.map(([k, v]) => el("div", { class: "doc-row" }, el("span", { class: "doc-k", text: k + ":" }), el("span", { class: "doc-v" }, ...segs(v)))))
-      : d.heading ? el("div", { class: "doc-heading" }, ...segs(d.heading)) : null;
-    return el("div", { class: "doc doc-" + (d.kind || "notice") }, head, el("div", { class: "doc-body" }, paragraphs()));
-  };
-  const text = el("div", { class: "text" + (talk ? " talk" : "") + (block ? " block" : ""), lang: "en" },
-    block ? (story.doc ? docCard(story.doc) : paragraphs()) : ch.paras.map(line));
-  // 話し手の札は、いちばん長い名前（Mr. Brown・Nightingale など）に幅をそろえる
-  if (talk) requestAnimationFrame(() => {
-    const ws = [...text.querySelectorAll(".who")];
-    if (ws.length) text.style.setProperty("--who", Math.max(...ws.map((w) => w.scrollWidth)) + "px");
-  });
-
-  // 日本語訳（ボタンで開く）
-  const jaBox = el("div", { class: "ja-box", hidden: true, lang: "ja" },
-    chIndex === 0 && storyInfo && storyInfo.titleTr ? el("p", { class: "ja-story" }, storyInfo.titleTr,
-      storyInfo.subtitleTr ? el("br") : null, storyInfo.subtitleTr || null) : null,
-    ch.titleJa ? el("h2", { text: ch.titleJa }) : null, ch.ja.map((t) => el("p", { text: t })));
-  const jaBtn = el("button", { class: "ja-btn", type: "button", "aria-expanded": "false", text: "日本語訳を見る" });
-  jaBtn.addEventListener("click", () => {
-    const open = jaBox.hidden;
-    jaBox.hidden = !open;
-    jaBtn.textContent = open ? "日本語訳をとじる" : "日本語訳を見る";
-    jaBtn.setAttribute("aria-expanded", String(open));
-    if (open) jaBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  });
-
-  // 前へ・次へ
-  const last = story.chapters.length - 1;
-  const nav = el("div", { class: "nav" },
-    el("button", { class: "sub", type: "button", disabled: chIndex === 0, onclick: () => { chIndex--; showChapter(); }, text: "＜ 前のチャプター" }),
-    el("button", { type: "button", disabled: chIndex === last, onclick: () => { chIndex++; showChapter(); }, text: "次のチャプター ＞" }));
-
-  const one = story.chapters.length === 1;
-  const sep = talk || block;   // 1行ずつ訳があるときは、下の「日本語訳を見る」は出さない
-  const wl = block ? wordList() : null;
-  const ex = story.extra;   // 面接シリーズ：場面の説明・答え方の型・フレーズ・テンプレート
-  const scene = ex && ex.scene && chIndex === 0 ? el("div", { class: "scene" }, el("span", { class: "scene-k", text: "場面" }), el("span", { text: ex.scene })) : null;
-  main.replaceChildren(...[one ? null : chips, player, storyHead, scene,
-    wl ? wl.btn : null, wl ? wl.box : null, title, text,
-    sep ? null : jaBtn, sep ? null : jaBox,
-    ex ? interviewExtras(ex) : null,
-    story.quiz ? quizSection() : null,
-    one ? null : nav].filter(Boolean));
-  main.scrollTop = 0;
-  const on = chips.querySelector('[aria-pressed="true"]');
-  if (on) on.scrollIntoView({ block: "nearest", inline: "center" });
-
-  loadAudio(storyBase + ch.audio);
+function overlaps(blocks, s, d, skipId) {
+  return blocks.some((b) => b.id !== skipId && s < b.s + b.d && b.s < s + d);
+}
+function fits(s, d, skipId) {
+  const [a, z] = range(cur, day);
+  return s >= a && s + d <= z && !overlaps(day.blocks, s, d, skipId);
 }
 
-// 会話の訳：吹き出しボタンを押すと、そのすぐ下に日本語訳を出す
-const BUBBLE = '<svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 4h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 4v-4H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="currentColor"/><text x="12" y="13.6" text-anchor="middle" font-size="10" font-weight="700" fill="#fff" font-family="sans-serif">訳</text></svg>';
-function helpBubble() {
-  const s = el("span", { class: "tr-btn help-bubble", "aria-hidden": "true" });
-  s.innerHTML = BUBBLE;
-  return s;
-}
-function trBox(text) {
-  return el("span", { class: "tr", lang: "ja", hidden: true, text });
-}
-function trBtn(box) {
-  const b = el("button", { class: "tr-btn", type: "button", "aria-label": "日本語訳", "aria-expanded": "false" });
-  b.innerHTML = BUBBLE;
-  b.addEventListener("click", () => {
-    const open = box.hidden;
-    box.hidden = !open;
-    b.setAttribute("aria-expanded", String(open));
-  });
-  return b;
-}
-
-// 本文のかたまりを、文字と「タップできる語」に分ける
-// 色を付けるのは、そのチャプターで最初に出たときだけ（2回目からはふつうの文字）
-let seenWords = new Set();
-function segs(list) {
-  return list.map((s) => {
-    if (typeof s === "string") return document.createTextNode(s);
-    const g = story.gloss[s.g];
-    if (!g) return document.createTextNode(s.t);
-    const key = (g.base || g.w).toLowerCase();
-    if (seenWords.has(key)) return document.createTextNode(s.t);
-    seenWords.add(key);
-    return el("button", { class: "w" + (g.k ? " w-" + g.k : ""), type: "button", "data-g": s.g, onclick: (e) => showWord(e.currentTarget, s.t, g), text: s.t });
-  });
-}
-
-/* ---- グラフ（本文の「% 名前」の行）：点と直線の xy グラフを SVG でかく ---- */
-function figure(f) {
-  const NS = "http://www.w3.org/2000/svg";
-  const W = 340, H = 250, L = 50, R = 18, T = 18, B = 48;
-  let sx = (x) => L + (x / f.xMax) * (W - L - R);
-  let sy = (y) => H - B - (y / f.yMax) * (H - T - B);
-  // 図形（type "shape"）：目もりとじくをかかず、縦と横を同じ縮尺にして真ん中に置く（直角三角形など）
-  const shape = f.type === "shape";
-  if (shape) {
-    const k = Math.min((W - 80) / f.xMax, (H - 50) / f.yMax), ox = (W - k * f.xMax) / 2, oy = (H + k * f.yMax) / 2;
-    sx = (x) => ox + x * k;
-    sy = (y) => oy - y * k;
+/* 設定から「自動で入る予定」（塾・移動・ごはん・お風呂）を作る。
+   すでにある自分の予定は残し、塾とぶつかるものだけ外す。 */
+function makeAuto(date, rec) {
+  const [a, z] = range(date, rec);
+  const inRange = (b) => b.s >= a && b.s + b.d <= z;
+  // 毎日やる科目からはずした科目は消す（できたスタンプがあるもの・科目をかえたものは残す）
+  const sel = dailyFor(date);
+  rec.blocks = rec.blocks.filter((b) => !(b.seed && b.t === b.seed && !sel.includes(b.seed) && !b.done));
+  const lostSeeds = rec.blocks.filter((b) => b.seed && !inRange(b)).map((b) => b.seed);
+  let removed = rec.blocks.filter((b) => !b.auto && !b.seed && !inRange(b)).length; // 時間帯の外になった予定
+  const keep = rec.blocks.filter((b) => !b.auto && inRange(b));
+  const out = [];
+  // 塾（最優先）と前後30分の移動
+  // 塾の時間は週のはじめに確かめた内容（その週だけの変更・休み）を使う。なければ設定どおり
+  const wk = store.get("wk-" + ymd(mondayOf(date)), null);
+  const base = wk && Array.isArray(wk.juku) ? wk.juku.filter((j) => !j.off) : S.juku;
+  const jk = base.filter((j) => Number(j.dow) === date.getDay()).map((j) => ({ ...j, t: "juku" }));
+  // その週だけの予定：土曜の塾・日曜の模試
+  if (wk && wk.satJuku && date.getDay() === 6) jk.push({ ...SAT_JUKU, t: "juku", name: "塾（土曜）" });
+  if (wk && wk.sunMoshi && date.getDay() === 0) jk.push({ ...SUN_MOSHI, t: "moshi" });
+  for (const j of jk) {
+    let s = Math.max(a, toMin(j.start)), e = Math.min(z, toMin(j.end));
+    if (e <= s) continue;
+    if (overlaps(out, s, e - s)) continue; // 同じ時間の塾が2つあるときは1つだけ
+    out.push({ id: newId(), t: j.t, s, d: e - s, auto: true, name: j.name });
   }
-  const svg = document.createElementNS(NS, "svg");
-  const add = (parent, tag, attrs, text) => {
-    const n = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-    if (text != null) n.textContent = text;
-    parent.append(n);
-    return n;
-  };
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", f.title || "graph");
-  svg.setAttribute("class", "fig-svg");
-  // 目もりと補助線（うすい1px）。hideTicks のときは、じくだけ（需要と供給のような考え方のグラフ）
-  if (!f.hideTicks && !shape) for (let y = 0; y <= f.yMax + 1e-9; y += f.yStep) {
-    add(svg, "line", { x1: L, x2: W - R, y1: sy(y), y2: sy(y), class: "fig-grid" });
-    add(svg, "text", { x: L - 6, y: sy(y) + 4, class: "fig-tick", "text-anchor": "end" }, String(y));
+  // 前後30分の移動・準備（ほかの塾とかさならない分だけ。塾が続くときは間の時間だけ）
+  for (const o of out.slice()) {
+    const b0 = Math.max(a, o.s - 30), e1 = Math.min(z, o.s + o.d + 30);
+    let st = o.s; while (st - 5 >= b0 && !overlaps(out, st - 5, 5)) st -= 5;
+    if (st < o.s) out.push({ id: newId(), t: "move", s: st, d: o.s - st, auto: true });
+    const e = o.s + o.d; let en = e; while (en + 5 <= e1 && !overlaps(out, en, 5)) en += 5;
+    if (en > e) out.push({ id: newId(), t: "move", s: e, d: en - e, auto: true });
   }
-  if (!f.hideTicks && !shape) for (let x = 0; x <= f.xMax + 1e-9; x += f.xStep) {
-    add(svg, "line", { x1: sx(x), x2: sx(x), y1: T, y2: H - B, class: "fig-grid" });
-    add(svg, "text", { x: sx(x), y: H - B + 16, class: "fig-tick", "text-anchor": "middle" }, String(x));
-  }
-  // じく（図形のときはかかない）
-  if (!shape) {
-    add(svg, "line", { x1: L, x2: W - R, y1: sy(0), y2: sy(0), class: "fig-axis" });
-    add(svg, "line", { x1: L, x2: L, y1: T, y2: H - B, class: "fig-axis" });
-    add(svg, "text", { x: (L + W - R) / 2, y: H - 8, class: "fig-label", "text-anchor": "middle" }, f.xLabel);
-    add(svg, "text", { x: 14, y: (T + H - B) / 2, class: "fig-label", "text-anchor": "middle", transform: `rotate(-90 14 ${(T + H - B) / 2})` }, f.yLabel);
-  }
-  // 図形：多角形（poly）と直角のしるし（rightAngle：at の角から右と上に size の正方形）
-  if (f.poly) add(svg, "path", { d: "M" + f.poly.map(([x, y]) => sx(x) + " " + sy(y)).join(" L") + " Z", class: "fig-line fig-shape" });
-  if (f.rightAngle) {
-    const [x0, y0] = f.rightAngle.at, r = f.rightAngle.size;
-    add(svg, "path", { d: `M${sx(x0 + r)} ${sy(y0)} V${sy(y0 + r)} H${sx(x0)}`, class: "fig-slope" });
-  }
-  if (f.origin) add(svg, "text", { x: L + 22, y: sy(0) - 6, class: "fig-note" }, "origin");
-  // 傾きの三角形（右へ run、上へ rise）
-  if (f.slope) {
-    const [x0, y0] = f.slope.from, x1 = x0 + f.slope.run, y1 = y0 + f.slope.rise;
-    add(svg, "path", { d: `M${sx(x0)} ${sy(y0)} H${sx(x1)} V${sy(y1)}`, class: "fig-slope" });
-    add(svg, "text", { x: (sx(x0) + sx(x1)) / 2, y: sy(y0) + 15, class: "fig-note", "text-anchor": "middle" }, String(f.slope.run));
-    add(svg, "text", { x: sx(x1) + 6, y: (sy(y0) + sy(y1)) / 2 + 4, class: "fig-note" }, String(f.slope.rise));
-    const [tx, ty] = f.slope.textAt || [x1, y1];   // ラベルが線と重ならない場所（データの座標）
-    add(svg, "text", { x: sx(tx), y: sy(ty), class: "fig-note fig-strong" }, f.slope.text);
-  }
-  // 直線（2px）と点（8px以上・まわりに2pxのふち）
-  if (f.line) {
-    const [[a, b], [c, d]] = f.line;
-    add(svg, "line", { x1: sx(a), y1: sy(b), x2: sx(c), y2: sy(d), class: "fig-line" });
-  }
-  // 2本以上の線：それぞれ色（slot）と名前のラベル。名前は文字色で、線の色だけにたよらない
-  for (const ln of f.lines || []) {
-    const [[a, b], [c, d]] = ln.pts;
-    const g = add(svg, "g", {});
-    add(g, "title", {}, ln.label);
-    add(g, "line", { x1: sx(a), y1: sy(b), x2: sx(c), y2: sy(d), class: "fig-line s" + (ln.slot || 1) });
-    if (ln.labelAt) add(svg, "text", { x: sx(ln.labelAt[0]), y: sy(ln.labelAt[1]), class: "fig-note fig-strong" }, ln.label);
-  }
-  for (const [x, y] of f.points || []) {
-    const g = add(svg, "g", {});
-    add(g, "title", {}, `(${x}, ${y})`);
-    add(g, "circle", { cx: sx(x), cy: sy(y), r: 5, class: "fig-dot" });
-    if (f.pointLabels) add(g, "text", { x: sx(x) - 8, y: sy(y) - 10, class: "fig-note", "text-anchor": "end" }, String(y));
-  }
-  for (const n of f.notes || []) {
-    // pos＝文字を置く場所（データの座標）、at＋dx/dy＝点からのずらし。leaderTo があれば点まで細い線を引く
-    const tx = n.pos ? sx(n.pos[0]) : sx(n.at[0]) + (n.dx || 0);
-    const ty = n.pos ? sy(n.pos[1]) : sy(n.at[1]) + (n.dy || 0);
-    const t = add(svg, "text", { x: tx, y: ty, class: "fig-note fig-strong" }, n.text);
-    if (n.leaderTo) {
-      const w = t.getComputedTextLength ? (t.getComputedTextLength() || n.text.length * 7) : n.text.length * 7;
-      add(svg, "line", { x1: tx + w + 4, y1: ty - 4, x2: sx(n.leaderTo[0]) - 7, y2: sy(n.leaderTo[1]), class: "fig-leader" });
+  // 塾・移動とぶつかる自分の予定は外す
+  const kept = keep.filter((b) => { const hit = out.some((o) => b.s < o.s + o.d && o.s < b.s + b.d); if (hit) { if (b.seed) lostSeeds.push(b.seed); else removed++; } return !hit; });
+  rec.blocks = kept.concat(out);
+  // ごはん・お風呂：決めた時間に入れる。ふさがっていたら、あとの空いている時間へ
+  const fixed = [];
+  if (isOff(date, rec)) fixed.push({ t: "meal", name: "昼ごはん", ...S.lunch });
+  fixed.push({ t: "meal", name: "夜ごはん", ...S.dinner });
+  fixed.push({ t: "bath", ...S.bath });
+  for (const f of fixed) {
+    const d = Number(f.dur);
+    for (let s = Math.max(a, toMin(f.start)); s + d <= z; s += STEP) {
+      if (!overlaps(rec.blocks, s, d)) { rec.blocks.push({ id: newId(), t: f.t, s, d, auto: true, name: f.name }); break; }
     }
   }
-  // 線が2本以上なら凡例（色の短い線＋名前）
-  const legend = (f.lines || []).length > 1 ? el("div", { class: "fig-legend" }, f.lines.map((ln) =>
-    el("span", {}, el("i", { class: "fig-key s" + (ln.slot || 1), "aria-hidden": "true" }), ln.label))) : null;
-  return el("figure", { class: "fig", lang: "en" }, svg, legend, f.title ? el("figcaption", { text: f.title }) : null);
+  // 毎日やる科目（3つまで）は1コマずつ、空いているところへ自動で入れる（はじめての日・新しく選んだとき・外れたとき）
+  // seeded：その日にもう入れたことのある科目（自分で消したものは入れ直さない）
+  const done_ = rec.seeded === true ? ["suu", "ei"] : (rec.seeded || []);
+  const seeds = sel.filter((t) => !done_.includes(t)).concat(lostSeeds.filter((t) => sel.includes(t)));
+  for (const t of seeds) placeFirstFree(rec, t, a, z);
+  rec.seeded = sel.slice();
+  return removed;
 }
 
-/* ---- TOEFL対策：このお話の単語リスト（ボタンで開く） ---- */
-function wordList() {
-  const seen = new Set();
-  const groups = { subj: [], acad: [], other: [] };
-  for (const g of Object.values(story.gloss)) {
-    const key = (g.base || g.w).toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    groups[groups[g.k] ? g.k : "other"].push(g);
+const MAX_DAILY = 3;
+/* その週の「毎日やる科目」。週のはじめの確認で選ぶ。まだなら前の週に選んだもの（はじめは数学・英語・英単語） */
+function dailyFor(date) {
+  const wk = store.get("wk-" + ymd(mondayOf(date)), null);
+  return wk && Array.isArray(wk.daily) ? wk.daily : S.daily;
+}
+const sameSet = (x, y) => Array.isArray(x) && Array.isArray(y) && x.length === y.length && x.every((t) => y.includes(t));
+const SAT_JUKU = { start: "17:30", end: "18:50" };   // 土曜の塾（不定期・時間は固定）
+const SUN_MOSHI = { start: "09:40", end: "12:20" };  // 日曜の模試
+function chainIn(blocks, s, dir) {
+  let total = 0, t = s;
+  for (;;) {
+    const b = blocks.find((x) => TYPES[x.t].cat === "study" && (dir < 0 ? x.s + x.d === t : x.s === t));
+    if (!b) return total; total += b.d; t = dir < 0 ? b.s : b.s + b.d;
   }
-  const n = groups.subj.length + groups.acad.length + groups.other.length;
-  const ul = (arr) => el("ul", { class: "wl" }, arr.map((g) => el("li", {},
-    el("span", { class: "wl-en", lang: "en", text: g.base || g.w }), el("span", { class: "wl-ja", text: g.ja }))));
-  const part = (k, cls, label) => (groups[k].length ? [el("h3", { class: cls, text: label }), ul(groups[k])] : []);
-  const box = el("section", { class: "wordlist", hidden: true },
-    ...part("subj", "wl-subj", "教科の単語"),
-    ...part("acad", "wl-acad", "どの教科にもよく出る単語"),
-    ...part("other", "wl-other", "そのほかの語句"));
-  const label = (open) => (open ? "単語リストをとじる" : `このお話の単語リスト（${n}語）`);
-  const btn = el("button", { class: "wl-btn", type: "button", "aria-expanded": "false", text: label(false) });
-  btn.addEventListener("click", () => {
-    const open = box.hidden;
-    box.hidden = !open;
-    btn.textContent = label(open);
-    btn.setAttribute("aria-expanded", String(open));
-  });
-  return { btn, box };
+}
+function placeFirstFree(rec, t, a, z) {
+  for (let s = a; s + UNIT <= z; s += STEP) {
+    if (overlaps(rec.blocks, s, UNIT)) continue;
+    if (chainIn(rec.blocks, s, -1) + UNIT + chainIn(rec.blocks, s + UNIT, 1) > 60) continue;
+    rec.blocks.push({ id: newId(), t, s, d: UNIT, seed: t });
+    return true;
+  }
+  return false;
 }
 
-/* ---- TOEFL対策：確認問題 ---- */
-/* ---- 面接シリーズ：答え方の型（色分け）・使えるフレーズ・自分の答えを作るテンプレート ---- */
-const PART = { concl: "結論", reason: "理由", example: "具体例", school: "学校とのつながり" };
-function interviewExtras(x) {
-  const chip = (k) => el("span", { class: "part-chip part-" + k, text: PART[k] });
-  const struct = el("section", { class: "iv-sec" },
-    el("h2", { text: "答え方の型" }),
-    el("p", { class: "iv-lead" }, "ケンの答えを、", ...["concl", "reason", "example", "school"].flatMap((k, i) => i ? ["・", chip(k)] : [chip(k)]), " に分けて、色で示しています。"),
-    ...x.struct.map((s) => el("div", { class: "iv-card" },
-      el("p", { class: "iv-q", lang: "en" }, "Q. " + s.q), el("p", { class: "iv-qja", text: s.q_ja }),
-      s.note ? el("p", { class: "iv-note", text: s.note }) : null,
-      el("ol", { class: "iv-rows" }, s.rows.map(([k, t]) => el("li", { class: "iv-row part-" + k }, chip(k), el("span", { class: "iv-t", lang: "en", text: t })))))));
-  const phrases = el("section", { class: "iv-sec" },
-    el("h2", { text: "使えるフレーズ" }),
-    el("dl", { class: "iv-phr" }, x.phrases.flatMap(([en, ja]) => [el("dt", { lang: "en", text: en }), el("dd", { text: ja })])));
-  // ___ を空らんの線にして見せる（入力はしない。ノートや声に出して答えを作る）
-  const blanks = (t) => t.split("___").flatMap((p, i) => i ? [el("span", { class: "iv-blank", "aria-label": "空らん" }), p] : [p]);
-  const tmpl = el("section", { class: "iv-sec" },
-    el("h2", { text: "自分の答えを作ろう" }),
-    el("p", { class: "iv-lead", text: "空らんに自分のことを入れて、声に出して言ってみましょう。長くなくてOK。自分の言葉で話すことが大切です。" }),
-    ...x.templates.map((t) => el("div", { class: "iv-card" },
-      el("p", { class: "iv-q", lang: "en" }, "Q. " + t.q),
-      el("p", { class: "iv-tmpl", lang: "en" }, ...blanks(t.t)))));
-  return el("div", { class: "iv" }, struct, phrases, tmpl);
+/* ===== 勉強の集計 ===== */
+const isStudy = (b) => TYPES[b.t].cat === "study";
+const hasJuku = (rec) => rec.blocks.some((b) => TYPES[b.t].cat === "juku");
+const targetOf = (rec) => (hasJuku(rec) ? S.jukuStudyMin : S.studyMin);
+function dayStats(rec) {
+  let plan = 0, done = 0;
+  for (const b of rec.blocks) if (isStudy(b)) { plan += b.d; if (b.done) done += b.d; }
+  return { plan, done, target: targetOf(rec) };
+}
+/* 今週（月〜日）に置いたコマを科目ごとに数える。まだ開いていない日もここで作る */
+function weekStats() {
+  let target = 0, plan = 0, done = 0;
+  const by = {}; STUDY.forEach((t) => (by[t] = { plan: 0, done: 0 }));
+  const mon = mondayOf(cur);
+  for (let i = 0; i < 7; i++) {
+    const dt = addDays(mon, i);
+    const rec = ymd(dt) === ymd(cur) ? day : loadDay(dt);
+    target += targetOf(rec);
+    for (const b of rec.blocks) if (isStudy(b)) {
+      plan += b.d; by[b.t].plan += b.d;
+      if (b.done) { done += b.d; by[b.t].done += b.d; }
+    }
+  }
+  return { target, plan, done, left: Math.max(0, plan - done), by, mon };
 }
 
-const QTYPE = { goal: "文章の目的", purpose: "筆者の意図", main: "主な内容", detail: "内容の確認", vocab: "単語の意味", infer: "推測", not: "あてはまらないもの", ctw: "単語を完成させる（Complete the Words）" };
-function quizSection() {
-  const wrap = el("section", { class: "quiz" });
-  const build = () => {
-    const total = story.quiz.length;
-    let answered = 0, right = 0;
-    const score = el("div", { class: "q-score", hidden: true });
-    const done = (ok) => {
-      answered++;
-      if (ok) right++;
-      if (answered < total) return;
-      const msg = right === total ? "全問正解！　すばらしい！"
-        : right >= total - 2 ? "よくできました。まちがえた問題は、解説を読んで本文の答えの場所を探してみよう。"
-          : "もう一度本文を読んでから、やり直してみよう。";
-      score.replaceChildren(el("p", { class: "q-score-n", text: `${total}問中 ${right}問 正解` }), el("p", { text: msg }),
-        el("button", { class: "q-retry", type: "button", text: "もう一度やる", onclick: build }));
-      score.hidden = false;
-      score.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    };
-    wrap.replaceChildren(
-      el("h2", { text: story.block ? "確認問題（TOEFL形式）" : "確認クイズ" }),
-      el("p", { class: "q-lead", text: "本文の内容について答えましょう。問題文の横の訳ボタンで、問題と選択肢の日本語訳が見られます。" }),
-      ...story.quiz.map((q, i) => (q.type === "ctw" ? ctwItem : mcItem)(q, i, done)), score);
+/* ===== 画面 ===== */
+const $ = (id) => document.getElementById(id);
+let cur = today0();
+let day = loadDay(cur);
+let picked = null;    // パレットでタップして選んだ種類
+let moving = null;    // 「うごかす」中のブロック
+const ROW = 22;
+
+function render() {
+  renderTop();
+  renderTimeline();
+  renderPalette();
+  renderHint();
+}
+
+function renderTop() {
+  const isToday = ymd(cur) === ymd(today0());
+  $("dateBtn").innerHTML = `${cur.getMonth() + 1}月${cur.getDate()}日（${DOW[cur.getDay()]}）<small>${isToday ? "きょう" : "きょうへ"}</small>`;
+  const st = dayStats(day), wk = weekStats();
+  const pct = (v, t) => Math.min(100, t ? (v / t) * 100 : 0);
+  $("summary").innerHTML = `
+    <div class="sumbox"><div class="lbl">きょうの勉強（目標 ${dur(st.target)}）</div>
+      <div class="val">${dur(st.plan)}<small> 予定 ／ できた ${dur(st.done)}</small></div>
+      <div class="bar"><i class="plan" style="width:${pct(st.plan, st.target)}%"></i><i class="done" style="width:${pct(st.done, st.target)}%"></i></div></div>
+    <button class="sumbox weekbox" type="button" id="weekBtn"><div class="lbl">今週の勉強 のこり ▸</div>
+      <div class="val">${dur(wk.left)}<small> ／ 予定 ${dur(wk.plan)}</small></div>
+      <div class="bar"><i class="left" style="width:${pct(wk.left, wk.plan)}%"></i></div></button>`;
+  $("weekBtn").onclick = openWeek;
+  const off = isOff(cur, day);
+  const flag = document.createElement("div");
+  flag.className = "dayflag";
+  flag.innerHTML = `<button class="chipbtn ${off ? "on" : ""}" type="button" id="offBtn">${off ? "休みの日（9:00〜22:00）" : `学校の日（${fmt(range(cur, day)[0])}〜${fmt(range(cur, day)[1])}）`}</button><span>タップで切りかえ</span>`;
+  document.querySelectorAll(".dayflag").forEach((el) => el.remove());
+  $("summary").after(flag);
+  $("offBtn").onclick = () => {
+    day.holiday = !isOff(cur, day);
+    const n = makeAuto(cur, day); saveDay(); render();
+    toast(day.holiday ? "休みの日にしました" : "学校の日にしました" + (n ? `（${n}件外しました）` : ""));
   };
-  build();
-  return wrap;
 }
-function qHead(q, i) {
-  return el("div", { class: "q-head" }, el("span", { class: "q-num", text: "問" + (i + 1) }), el("span", { class: "q-type", text: QTYPE[q.type] || "" }));
-}
-function mcItem(q, i, done) {
-  const L = "ABCD";
-  const box = trBox("");
-  box.replaceChildren(q.q_ja, ...(q.choices_ja || []).map((c, k) => el("span", { class: "q-tr-c", text: L[k] + "　" + c })));
-  const res = el("div", { class: "q-res", hidden: true });
-  const btns = q.choices.map((c, k) => el("button", { class: "q-ch", type: "button", lang: "en" },
-    el("span", { class: "q-letter", text: L[k] }), el("span", { text: c })));
-  btns.forEach((b, k) => b.addEventListener("click", () => {
-    if (res.hidden === false) return;
-    const ok = k === q.answer;
-    btns.forEach((x, j) => { x.disabled = true; if (j === q.answer) x.classList.add("ok"); });
-    if (!ok) b.classList.add("ng");
-    res.replaceChildren(el("p", { class: "q-verdict " + (ok ? "ok" : "ng"), text: ok ? "正解！" : "ざんねん。正解は " + L[q.answer] + " です。" }),
-      el("p", { text: q.explain }));
-    res.hidden = false;
-    done(ok);
-  }));
-  return el("div", { class: "q" }, qHead(q, i),
-    el("p", { class: "q-text", lang: "en" }, q.q, trBtn(box), box), el("div", { class: "q-chs" }, btns), res);
-}
-function ctwItem(q, i, done) {
-  // "pro[cess]" の [ ] の中を入力してもらう
-  const inputs = [];
-  const parts = [];
-  const rx = /([A-Za-z]+)\[([A-Za-z]+)\]/g;
-  let last = 0, m;
-  while ((m = rx.exec(q.text))) {
-    parts.push(q.text.slice(last, m.index));
-    // inputmode="email"：多くのスマホで、日本語ではなく英語（ローマ字）のキーボードが出る
-    const inp = el("input", { class: "ctw-in", type: "text", inputmode: "email", lang: "en", maxlength: String(m[2].length), autocomplete: "off",
-      autocapitalize: "off", autocorrect: "off", spellcheck: "false", "aria-label": m[1] + "のつづきを入力",
-      placeholder: "_".repeat(m[2].length), style: "width:" + (m[2].length + 1.2) + "ch" });
-    inp.dataset.ans = m[2];
-    inputs.push(inp);
-    parts.push(el("span", { class: "ctw-w" }, m[1], inp));   // 見えている前半と入力欄を、行の途中で分けない
-    last = rx.lastIndex;
+
+function renderTimeline() {
+  const [a, z] = range(cur, day);
+  const rows = (z - a) / STEP;
+  const tl = $("timeline");
+  tl.innerHTML = "";
+  const labels = document.createElement("div");
+  labels.className = "tlabels";
+  labels.style.height = rows * ROW + "px";
+  for (let m = a; m <= z; m += 60) {
+    const d = document.createElement("div");
+    d.style.top = ((m - a) / STEP) * ROW + 1 + "px";
+    d.textContent = fmt(m);
+    labels.appendChild(d);
   }
-  parts.push(q.text.slice(last));
-  const box = q.text_ja ? trBox(q.text_ja) : null;
-  const res = el("div", { class: "q-res", hidden: true });
-  const check = el("button", { class: "q-check", type: "button", text: "答え合わせ" });
-  check.addEventListener("click", () => {
-    let n = 0;
-    inputs.forEach((inp) => {
-      // 全角で入力されても（ｃｅｓｓ など）半角になおして判定する
-      const ok = inp.value.normalize("NFKC").trim().toLowerCase() === inp.dataset.ans.toLowerCase();
-      if (ok) n++;
-      inp.classList.add(ok ? "ok" : "ng");
-      inp.readOnly = true;   // disabled だと iPhone で半透明・灰色になるので readOnly にする
-      if (!ok) inp.after(el("span", { class: "ctw-ans", text: inp.dataset.ans }));
+  const grid = document.createElement("div");
+  grid.className = "grid" + (picked || moving ? " picking" : "");
+  grid.id = "grid";
+  for (let i = 0; i < rows; i++) {
+    const sl = document.createElement("div");
+    sl.className = "slot" + ((a + i * STEP) % 60 === 0 ? " hour" : "");
+    sl.dataset.m = a + i * STEP;
+    grid.appendChild(sl);
+  }
+  for (const b of day.blocks.slice().sort((x, y) => x.s - y.s)) grid.appendChild(blockEl(b, a));
+  // いまの時刻
+  if (ymd(cur) === ymd(today0())) {
+    const n = new Date(), nm = n.getHours() * 60 + n.getMinutes();
+    if (nm >= a && nm <= z) {
+      const line = document.createElement("div");
+      line.className = "now"; line.id = "nowLine";
+      line.style.top = ((nm - a) / STEP) * ROW + "px";
+      grid.appendChild(line);
+    }
+  }
+  grid.addEventListener("click", onGridClick);
+  tl.append(labels, grid);
+}
+
+function blockEl(b, a) {
+  const T = TYPES[b.t];
+  const el = document.createElement("button");
+  el.type = "button";
+  el.className = "blk " + b.t + (b.d < 30 ? " small" : "") + (b.done ? " done" : "") + (moving && moving.id === b.id ? " moving" : "");
+  el.style.setProperty("--c", T.c);
+  el.style.setProperty("--bg2", T.bg);
+  el.style.top = ((b.s - a) / STEP) * ROW + 1 + "px";
+  el.style.height = (b.d / STEP) * ROW - 2 + "px";
+  el.dataset.id = b.id;
+  const name = esc(b.name || T.label);
+  el.innerHTML = `<span class="nm">${name}</span><span class="tm">${fmt(b.s)}〜${fmt(b.s + b.d)}</span>` + (b.done ? stampSvg(true) : "");
+  return el;
+}
+
+function stampSvg(small) {
+  return `<svg class="${small ? "stampmark" : ""}" viewBox="0 0 100 100" aria-label="できた">
+    <circle cx="50" cy="50" r="44" fill="none" stroke="#e5484d" stroke-width="${small ? 7 : 6}"/>
+    <circle cx="50" cy="50" r="35" fill="none" stroke="#e5484d" stroke-width="${small ? 0 : 2}"/>
+    ${small ? `<path d="M28 52 L44 67 L73 35" fill="none" stroke="#e5484d" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>`
+    : `<text x="50" y="60" text-anchor="middle" font-size="26" font-weight="700" fill="#e5484d" font-family="BIZ UDPGothic, sans-serif">できた</text>`}
+  </svg>`;
+}
+
+function renderPalette() {
+  const p = $("palette");
+  const chip = (t) => `<button class="chip ${picked === t ? "sel" : ""}" type="button" data-t="${t}" style="--c:${TYPES[t].c};--bg2:${t === "juku" ? "#e5e7eb" : TYPES[t].bg}">${TYPES[t].label}</button>`;
+  p.innerHTML = `<div class="palrow"><span class="glbl">勉強</span>${STUDY.map(chip).join("")}</div>
+    <div class="palrow"><span class="glbl">ほか</span>${OTHER.map(chip).join("")}</div>`;
+  p.querySelectorAll(".chip").forEach(setupChip);
+}
+
+function renderHint() {
+  const h = $("hint");
+  if (picked) { h.innerHTML = `<span>「${TYPES[picked].label}」を置く時間をタップ</span><button type="button" id="hintX">やめる</button>`; h.hidden = false; }
+  else if (moving) { h.innerHTML = `<span>「${esc(moving.name || TYPES[moving.t].label)}」をうごかす先をタップ</span><button type="button" id="hintX">やめる</button>`; h.hidden = false; }
+  else { h.hidden = true; return; }
+  $("hintX").onclick = () => { picked = null; moving = null; render(); };
+}
+
+/* ===== 置く ===== */
+function minuteAt(clientY, grabOffsetRows) {
+  const g = $("grid"); if (!g) return null;
+  const r = g.getBoundingClientRect();
+  const [a, z] = range(cur, day);
+  const y = clientY - r.top - (grabOffsetRows || 0) * ROW;
+  let m = a + Math.round(y / ROW) * STEP;
+  return Math.max(a, Math.min(z - STEP, m));
+}
+
+function fitsAt(t, s) {
+  if (t === "juku") return null; // 長さを聞いてから
+  const [a, z] = range(cur, day);
+  for (const d of [0, STEP, -STEP, 2 * STEP, -2 * STEP]) {
+    const x = s + d; if (x >= a && x + UNIT <= z && fits(x, UNIT)) return x;
+  }
+  return null;
+}
+
+function screenUsed(t) {
+  return day.blocks.filter((b) => b.t === "tv" || b.t === "pc").reduce((n, b) => n + b.d, 0);
+}
+
+function place(t, s) {
+  if (t === "juku") { askJuku(s); return; }
+  if (t === "custom") { // 名前を入れる予定（その日だけ）
+    const x = fitsAt(t, s);
+    if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
+    askLabel("", (name) => { day.blocks.push({ id: newId(), t, s: x, d: UNIT, name }); sfx("place"); saveDay(); render(); });
+    return;
+  }
+  // 自分で置くときは休憩のきまりなし（休憩を自動で入れるのは、毎日やる科目の自動配置だけ）
+  if (TYPES[t].cat === "study") {
+    const x = fitsAt(t, s);
+    if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
+    day.blocks.push({ id: newId(), t, s: x, d: UNIT });
+  } else {
+    if ((t === "tv" || t === "pc") && screenUsed(t) + UNIT > S.screenLimit) {
+      toast("テレビとパソコンは合わせて1日1時間まで"); return;
+    }
+    const x = fitsAt(t, s);
+    if (x == null) { toast("そこには入りません。空いている時間をえらんでね"); return; }
+    day.blocks.push({ id: newId(), t, s: x, d: UNIT });
+  }
+  sfx("place");
+  saveDay(); render();
+}
+
+function askJuku(s) {
+  const opts = [60, 90, 120, 150, 180];
+  openSheet(`<h2>塾（ふだんとちがう講座）</h2><div class="sub">${fmt(s)}から。前後30分は移動・準備になります</div>
+    <div class="btns">${opts.map((d) => `<button class="btn" data-d="${d}" type="button">${dur(d)}</button>`).join("")}
+    <button class="btn wide" data-close type="button">やめる</button></div>`, (el) => {
+    el.querySelectorAll("[data-d]").forEach((b) => b.onclick = () => {
+      const d = Number(b.dataset.d), [a, z] = range(cur, day);
+      if (s + d > z) { toast("22時をこえてしまいます"); return; }
+      const clash = day.blocks.filter((x) => x.s < s + d && s < x.s + x.d);
+      if (clash.length) { toast("その時間にほかの予定があります。先に動かしてね"); return; }
+      day.blocks.push({ id: newId(), t: "juku", s, d });
+      // 前後30分のうち、空いている分だけ移動・準備にする
+      const b0 = Math.max(a, s - 30);
+      let st = s; while (st - STEP >= b0 && !overlaps(day.blocks, st - STEP, STEP)) st -= STEP;
+      addMove(st, s);
+      const e = s + d, e1 = Math.min(z, e + 30);
+      let en = e; while (en + STEP <= e1 && !overlaps(day.blocks, en, STEP)) en += STEP;
+      addMove(e, en);
+      if (st > b0 || en < e1) toast("前後の予定とかさなるので、移動の時間が30分より短くなっています");
+      else toast("塾を入れました");
+      closeSheet(); saveDay(); render();
     });
-    check.disabled = true;
-    const ok = n === inputs.length;
-    res.replaceChildren(el("p", { class: "q-verdict " + (ok ? "ok" : "ng"), text: ok ? "全部正解！" : `${inputs.length}語中 ${n}語 正解。正しいつづりは緑の文字です。` }),
-      el("p", { text: q.explain }));
-    res.hidden = false;
-    done(ok);
   });
-  return el("div", { class: "q" }, qHead(q, i),
-    el("p", { class: "q-text" }, "単語の後ろ半分が消えています。つづりを入れて、文章を完成させましょう。", box ? trBtn(box) : null, box),
-    el("p", { class: "ctw", lang: "en" }, parts), check, res);
+}
+function addMove(s, e) { if (e > s) day.blocks.push({ id: newId(), t: "move", s, d: e - s }); }
+
+function onGridClick(ev) {
+  const blk = ev.target.closest(".blk");
+  if (blk && !moving && !picked) { openBlock(day.blocks.find((b) => b.id === blk.dataset.id)); return; }
+  const m = minuteAt(ev.clientY, 0.5);
+  if (m == null) return;
+  if (picked) { const t = picked; picked = null; place(t, m); return; }
+  if (moving) { doMove(moving, m); return; }
+  if (!blk) toast("下のボタンをタップするか、ここへドラッグしてね");
 }
 
-/* ---- 語の説明 ---- */
-const sheet = $("#sheet");
-let lastWordBtn = null;
-function showWord(btn, surface, g) {
-  if (lastWordBtn) lastWordBtn.classList.remove("now");
-  lastWordBtn = btn;
-  btn.classList.add("now", "seen");
-  $("#sheetWord").textContent = surface;
-  const base = $("#sheetBase");
-  if (g.base && g.base.toLowerCase() !== surface.toLowerCase()) {
-    base.replaceChildren("もとの形：", el("b", { lang: "en", text: g.base }));
-    base.hidden = false;
-  } else base.hidden = true;
-  $("#sheetMean").textContent = g.ja;
-  sheet.hidden = false;
-  $("#sheetClose").focus({ preventScroll: true });
+function doMove(b, s) {
+  const [a, z] = range(cur, day);
+  s = Math.max(a, Math.min(z - b.d, s));
+  if (!fits(s, b.d, b.id)) { toast("そこは空いていません"); return; }
+  b.s = s; moving = null; saveDay(); render();
 }
-function hideWord() {
-  if (sheet.hidden) return;
-  sheet.hidden = true;
-  if (lastWordBtn) { lastWordBtn.classList.remove("now"); lastWordBtn.focus({ preventScroll: true }); }
-}
-$("#sheetClose").addEventListener("click", hideWord);
-sheet.addEventListener("click", (e) => { if (e.target === sheet) hideWord(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideWord(); });
 
-/* ---- 音声 ---- */
-// 保存ずみの音声はそのまま、まだなら「?net=1」を付けてネットから読む（sw.js が裏で保存する）
-let loadToken = 0;
-async function loadAudio(src) {
-  ui.ready = false;
-  const token = ++loadToken;
-  let cached = false;
-  try { cached = !!(await caches.match(new URL(src, location.href).href)); } catch (e) {}
-  if (token !== loadToken || story === null) return;
-  audio.src = cached || !navigator.serviceWorker || !navigator.serviceWorker.controller ? src : src + "?net=1";
-  audio.load();
-}
-function stopAudio() {
-  loadToken++;
-  audio.pause();
-  audio.removeAttribute("src");
-  audio.load();
-}
-function togglePlay() {
-  applySpeed();
-  if (audio.paused) audio.play().catch(() => {}); else audio.pause();
-}
-function setPlayLabel() {
-  if (!ui.play) return;
-  ui.play.textContent = audio.paused ? "▶ 再生" : "❚❚ 一時停止";
-  ui.play.setAttribute("aria-label", audio.paused ? "再生" : "一時停止");
-}
-audio.addEventListener("loadedmetadata", () => {
-  applySpeed();
-  if (!ui.seek) return;
-  ui.ready = true;
-  ui.seek.max = String(audio.duration || 0);
-  ui.seek.disabled = false;
-  ui.play.disabled = false;
-  if (ui.back) ui.back.disabled = false;
-  ui.dur.textContent = fmt(audio.duration);
-  ui.msg.hidden = true;
-});
-audio.addEventListener("timeupdate", () => {
-  if (!ui.seek || ui.dragging) return;
-  ui.seek.value = String(audio.currentTime);
-  ui.cur.textContent = fmt(audio.currentTime);
-});
-audio.addEventListener("play", setPlayLabel);
-audio.addEventListener("pause", setPlayLabel);
-audio.addEventListener("ended", () => { setPlayLabel(); });
-audio.addEventListener("error", () => {
-  if (!ui.msg || !audio.getAttribute("src")) return;
-  ui.play.disabled = true;
-  ui.seek.disabled = true;
-  if (ui.back) ui.back.disabled = true;
-  ui.msg.hidden = false;
-  ui.msg.textContent = navigator.onLine
-    ? "このチャプターの音声は、まだありません。"
-    : "音声を読みこめませんでした。一度聞いた音声は、電波がなくても聞けます。";
-});
-
-/* ---- 画面の切り替え ---- */
-// お話を開いていれば、その一覧へ。一覧ならホームへ
-backBtn.addEventListener("click", () => { hideWord(); if (story && section !== "home") showList(section); else showHome(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
-
-/* ---- 電波がなくても使えるしくみ ---- */
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").then((reg) => {
-    const ask = (w) => {
-      $("#update").hidden = false;
-      $("#updateBtn").onclick = () => w.postMessage("skip");
+/* ===== ドラッグ（パレット → タイムライン） ===== */
+function setupChip(chip) {
+  let st = null, ghost = null, dropEl = null, raf = 0;
+  const t = chip.dataset.t;
+  chip.addEventListener("pointerdown", (e) => {
+    st = { x: e.clientX, y: e.clientY, id: e.pointerId, drag: false };
+  });
+  chip.addEventListener("pointermove", (e) => {
+    if (!st || e.pointerId !== st.id) return;
+    const dx = e.clientX - st.x, dy = e.clientY - st.y;
+    if (!st.drag) {
+      const go = e.pointerType === "mouse" ? Math.hypot(dx, dy) > 8 : dy < -12 && Math.abs(dy) > Math.abs(dx);
+      if (!go) return;
+      st.drag = true; picked = null; moving = null; renderHint();
+      try { chip.setPointerCapture(e.pointerId); } catch (_) {}
+      ghost = document.createElement("div");
+      ghost.className = "ghost"; ghost.textContent = TYPES[t].label;
+      ghost.style.setProperty("--c", TYPES[t].c); ghost.style.setProperty("--bg2", TYPES[t].bg);
+      document.body.appendChild(ghost);
+      dropEl = document.createElement("div"); dropEl.className = "drop";
+      $("grid").appendChild(dropEl);
+    }
+    e.preventDefault();
+    ghost.style.left = e.clientX + "px"; ghost.style.top = e.clientY + "px";
+    const m = minuteAt(e.clientY, 1);
+    const [a] = range(cur, day);
+    const ok = t === "juku" ? true : fitsAt(t, m) != null;
+    dropEl.className = "drop" + (ok ? "" : " bad");
+    dropEl.style.top = ((m - a) / STEP) * ROW + "px";
+    dropEl.style.height = (t === "juku" ? 4 : 2) * ROW + "px";
+    st.m = m;
+    // 画面のはしでは自動でスクロール
+    cancelAnimationFrame(raf);
+    const edge = () => {
+      const top = $("top").getBoundingClientRect().bottom, bot = $("palette").getBoundingClientRect().top;
+      let v = 0; if (e.clientY < top + 50) v = -8; else if (e.clientY > bot - 50) v = 8;
+      if (v) { window.scrollBy(0, v); raf = requestAnimationFrame(edge); }
     };
+    edge();
+  });
+  const end = (e, cancel) => {
+    if (!st || e.pointerId !== st.id) return;
+    cancelAnimationFrame(raf);
+    const s = st; st = null;
+    if (ghost) { ghost.remove(); ghost = null; }
+    if (dropEl) { dropEl.remove(); dropEl = null; }
+    if (s.drag) {
+      const pal = $("palette").getBoundingClientRect();
+      if (!cancel && e.clientY < pal.top && s.m != null) place(t, s.m);
+    } else if (!cancel) {
+      picked = picked === t ? null : t; moving = null; render();
+    }
+  };
+  chip.addEventListener("pointerup", (e) => end(e, false));
+  chip.addEventListener("pointercancel", (e) => end(e, true));
+}
+
+/* ===== ブロックをタップしたとき ===== */
+function openBlock(b) {
+  if (!b) return;
+  const T = TYPES[b.t], name = esc(b.name || T.label);
+  const range_ = `${fmt(b.s)}〜${fmt(b.s + b.d)}（${dur(b.d)}）`;
+  let html = `<h2>${name}</h2><div class="sub">${range_}</div><div class="btns">`;
+  if (T.cat === "study" || T.cat === "fun") {
+    html += b.done ? `<button class="btn wide" data-a="undone" type="button">スタンプをとりけす</button>`
+      : `<button class="btn done wide" data-a="done" type="button">できた！</button>`;
+  }
+  if (T.cat === "study") html += `<button class="btn wide" data-a="swap" type="button">科目をかえる</button>`;
+  if (T.cat === "study" || T.cat === "fun") html += `<button class="btn" data-a="minus" type="button">− 15分みじかく</button><button class="btn" data-a="plus" type="button">＋ 15分ながく</button>`;
+  if (b.t === "meal" || b.t === "bath" || b.t === "brk" || b.t === "move") html += `<button class="btn" data-a="up" type="button">▲ 15分はやく</button><button class="btn" data-a="down" type="button">▼ 15分おそく</button>`;
+  if (b.t === "custom") html += `<button class="btn wide" data-a="rename" type="button">名前をかえる</button>`;
+  if (T.cat !== "juku") html += `<button class="btn" data-a="move" type="button">うごかす</button>`;
+  html += `<button class="btn danger" data-a="del" type="button">けす</button>`;
+  html += `<button class="btn wide" data-close type="button">とじる</button></div>`;
+  openSheet(html, (el) => {
+    el.querySelectorAll("[data-a]").forEach((x) => x.onclick = () => act(b, x.dataset.a));
+  });
+}
+
+function act(b, a) {
+  if (a === "done") { b.done = true; closeSheet(); saveDay(); render(); showStamp(); return; }
+  if (a === "undone") { b.done = false; }
+  else if (a === "swap") { swapSheet(b); return; }
+  else if (a === "rename") { askLabel(b.name || "", (name) => { b.name = name; saveDay(); render(); }); return; }
+  else if (a === "plus") { // 15分ずつのばす
+    const nd = b.d + STEP;
+    if ((b.t === "tv" || b.t === "pc") && screenUsed(b.t) + STEP > S.screenLimit) { toast("テレビとパソコンは合わせて1日1時間まで"); return; }
+    if (!fits(b.s, nd, b.id)) { toast("あとの時間が空いていません"); return; }
+    b.d = nd; saveDay(); render(); openBlock(b); return;
+  } else if (a === "minus") { // 15分ずつちぢめる（15分まで）
+    if (b.d <= STEP) { toast("これ以上みじかくできません"); return; }
+    b.d -= STEP; saveDay(); render(); openBlock(b); return;
+  }
+  else if (a === "up" || a === "down") {
+    const s = b.s + (a === "up" ? -STEP : STEP);
+    if (!fits(s, b.d, b.id)) { toast("そこは空いていません"); return; }
+    b.s = s; saveDay(); render(); openBlock(b); return;
+  } else if (a === "move") { moving = b; picked = null; closeSheet(); render(); return; }
+  else if (a === "del") {
+    day.blocks = day.blocks.filter((x) => x.id !== b.id);
+    if (TYPES[b.t].cat === "juku") day.blocks = day.blocks.filter((x) => !(x.t === "move" && (x.s + x.d === b.s || x.s === b.s + b.d)));
+  }
+  closeSheet(); saveDay(); render();
+}
+
+function openWeek() {
+  const wk = weekStats(), end = addDays(wk.mon, 6);
+  const max = Math.max(60, ...STUDY.map((t) => wk.by[t].plan));
+  const rows = STUDY.map((t) => {
+    const r = wk.by[t], T = TYPES[t];
+    return `<tr><th><span class="dot" style="background:${T.c}"></span>${T.label}</th>
+      <td class="wbar"><div class="bar big">${r.plan ? `<i class="plan" style="width:${(r.plan / max) * 100}%;background:${T.bg};border:1px solid ${T.c}"></i>` : ""}${r.done ? `<i class="done" style="width:${(r.done / max) * 100}%;background:${T.c}"></i>` : ""}</div></td>
+      <td class="num">${r.plan ? dur(r.plan) : "−"}</td><td class="num">${r.done ? dur(r.done) : "−"}</td></tr>`;
+  }).join("");
+  openSheet(`<h2>今週の勉強</h2><div class="sub">${wk.mon.getMonth() + 1}/${wk.mon.getDate()}（月）〜${end.getMonth() + 1}/${end.getDate()}（日）　置いたコマの合計</div>
+    <table class="wtable"><thead><tr><th>科目</th><th></th><th class="num">予定</th><th class="num">できた</th></tr></thead>
+    <tbody>${rows}</tbody>
+    <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>
+    <p class="note">1日の勉強時間の目安を合わせると ${dur(wk.target)}（予定との差 ${wk.plan >= wk.target ? "なし" : dur(wk.target - wk.plan) + " たりない"}）</p>
+    <div class="btns"><button class="btn wide" type="button" id="wkCopy">先週の予定をコピー（きょうから日曜まで）</button>
+    <button class="btn wide" type="button" id="wkAsk">塾の時間・土曜の塾・日曜の模試を変える</button><button class="btn wide" data-close type="button">とじる</button></div>`, (el) => {
+    el.querySelector("#wkAsk").onclick = () => askWeek(wk.mon);
+    el.querySelector("#wkCopy").onclick = () => {
+      const cp = copyLastWeek(wk.mon);
+      day = loadDay(cur); closeSheet(); render();
+      toast(!cp.found ? "コピーする先週の予定がありません" : (cp.added || cp.skipped) ? `先週から${cp.added}コマ入れました` + (cp.skipped ? `（${cp.skipped}コマは空いていなくて入れられませんでした）` : "") : "先週の予定はもう入っています");
+    };
+  });
+}
+
+/* 週のはじめに聞く：土曜の塾・日曜の模試 */
+function maybeAskWeek() {
+  const mon = mondayOf(today0());
+  if (!store.get("wk-" + ymd(mon), null)) askWeek(mon);
+}
+function askWeek(mon) {
+  const key = "wk-" + ymd(mon);
+  const prev = store.get(key, null) || {};
+  const ans = { satJuku: !!prev.satJuku, sunMoshi: !!prev.sunMoshi };
+  const order = (d) => (Number(d) + 6) % 7; // 月曜から
+  const jk = (Array.isArray(prev.juku) ? prev.juku : S.juku.map((j) => ({ ...j, off: false })))
+    .map((j) => ({ ...j })).sort((x, y) => order(x.dow) - order(y.dow) || toMin(x.start) - toMin(y.start));
+  const sat = addDays(mon, 5), sun = addDays(mon, 6);
+  const md = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+  const jrow = (j, i) => {
+    const head = j.extra
+      ? `<span class="jd"><select data-w="dow">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<option value="${d}" ${Number(j.dow) === d ? "selected" : ""}>${DOW[d]}（${md(addDays(mon, order(d)))}）</option>`).join("")}</select>
+         <label class="wkreg"><input type="checkbox" data-w="reg">毎週の塾として登録</label></span>`
+      : `<span class="jd">${DOW[j.dow]}（${md(addDays(mon, order(j.dow)))}）</span>`;
+    return `<div class="jrow wk" data-i="${i}">${head}
+      <input type="time" step="300" data-w="start" value="${j.start}"> 〜 <input type="time" step="300" data-w="end" value="${j.end}">
+      <button class="btn yn off" type="button" data-off="${i}">${j.extra ? "けす" : "休み"}</button></div>`;
+  };
+  const jrows = jk.map(jrow).join("");
+  const q = (k, title, note, yes = "ある", no = "ない") => `<div class="sec"><h3>${title}</h3><p class="note">${note}</p>
+    <div class="btns"><button class="btn yn" type="button" data-k="${k}" data-v="1">${yes}</button><button class="btn yn" type="button" data-k="${k}" data-v="0">${no}</button></div></div>`;
+  ans.copyLast = false;
+  const daily = (Array.isArray(prev.daily) ? prev.daily : S.daily).slice();
+  const dchips = STUDY.map((t) => `<button class="chip dchip" type="button" data-dt="${t}" style="--c:${TYPES[t].c};--bg2:${TYPES[t].bg}">${TYPES[t].label}</button>`).join("");
+  openSheet(`<h2>今週の予定をつくる</h2><div class="sub">${md(mon)}（月）〜${md(sun)}（日）</div>
+    <div class="sec"><h3>毎日やる科目（${MAX_DAILY}つまで）</h3><p class="note">選んだ科目は毎日1コマずつ自動で入ります。ほかの科目は自分で置いてね</p>
+      <div class="subjects" id="wkDaily">${dchips}</div></div>
+    <div class="sec"><h3>今週の塾の時間</h3><p class="note">ちがう日は時間を直してね。お休みなら「休み」をタップ</p>
+      <div id="wkJ">${jrows}</div><p class="note" id="wkNone" ${jk.length ? "hidden" : ""}>登録している塾はありません</p>
+      <button class="btn wide" type="button" id="wkAdd">＋ 塾を追加</button></div>
+    ${q("satJuku", `土曜（${md(sat)}）の塾はある？`, "17:30〜18:50　前後30分は移動・準備")}
+    ${q("sunMoshi", `日曜（${md(sun)}）の模試はある？`, "9:40〜12:20　前後30分は移動・準備")}
+    ${q("copyLast", "先週の予定をコピーする？", "先週、自分で置いた科目やテレビなどを、同じ曜日の同じ時間に入れます", "する", "しない")}
+    <div class="btns"><button class="btn primary wide" type="button" id="wkOk">これで決定</button></div>`, (el) => {
+    const paint = () => {
+      el.querySelectorAll(".yn[data-k]").forEach((b) => b.classList.toggle("on", ans[b.dataset.k] === (b.dataset.v === "1")));
+      el.querySelectorAll("[data-off]").forEach((b) => { const j = jk[b.dataset.off]; b.classList.toggle("on", j.off); b.closest(".jrow").classList.toggle("isoff", j.off); });
+    };
+    el.querySelectorAll(".yn[data-k]").forEach((b) => b.onclick = () => { ans[b.dataset.k] = b.dataset.v === "1"; paint(); });
+    const bindOff = () => el.querySelectorAll("[data-off]").forEach((b) => b.onclick = () => {
+      const j = jk[b.dataset.off];
+      if (j.extra) { j.gone = true; b.closest(".jrow").remove(); return; } // 追加した塾は消す
+      j.off = !j.off; paint();
+    });
+    bindOff(); paint();
+    const paintD = () => el.querySelectorAll(".dchip").forEach((c) => c.classList.toggle("sel", daily.includes(c.dataset.dt)));
+    el.querySelectorAll(".dchip").forEach((c) => c.onclick = () => {
+      const t = c.dataset.dt, i = daily.indexOf(t);
+      if (i >= 0) daily.splice(i, 1);
+      else if (daily.length >= MAX_DAILY) { toast(`毎日やる科目は${MAX_DAILY}つまでです。先にどれかをはずしてね`); return; }
+      else daily.push(t);
+      paintD();
+    });
+    paintD();
+    $("wkAdd").onclick = () => {
+      const j = { dow: 1, start: "17:00", end: "19:00", off: false, extra: true };
+      jk.push(j);
+      const div = document.createElement("div"); div.innerHTML = jrow(j, jk.length - 1);
+      $("wkJ").appendChild(div.firstElementChild); $("wkNone").hidden = true; bindOff();
+    };
+    $("wkOk").onclick = () => {
+      const reg = [];
+      for (const r of el.querySelectorAll(".jrow.wk")) {
+        const j = jk[r.dataset.i];
+        j.start = r.querySelector("[data-w=start]").value; j.end = r.querySelector("[data-w=end]").value;
+        if (j.extra) { j.dow = Number(r.querySelector("[data-w=dow]").value); if (r.querySelector("[data-w=reg]").checked) reg.push(j); }
+        if (!j.off && !(j.start && j.end && toMin(j.end) > toMin(j.start))) { toast(DOW[j.dow] + "曜の塾の時間を確かめてね"); return; }
+      }
+      if (S.juku.length + reg.length > MAX_JUKU) { toast(`毎週の塾は${MAX_JUKU}件までです（いま${S.juku.length}件）`); return; }
+      if (reg.length) { // 毎週の塾として設定にも入れる
+        S.juku = S.juku.concat(reg.map((j) => ({ dow: j.dow, start: j.start, end: j.end })));
+        store.set("settings", S);
+      }
+      const list = jk.filter((j) => !j.gone).map(({ dow, start, end, off }) => ({ dow, start, end, off }));
+      const { copyLast, ...keep } = ans;
+      store.set(key, { ...keep, juku: list, daily: daily.slice() });
+      S.daily = daily.slice(); store.set("settings", S); // 次の週もこの選び方から始める
+      let removed = 0;
+      const t0 = ymd(today0());
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(mon, i); if (ymd(d) < t0) continue; // 過ぎた日はそのまま
+        const rec = ymd(d) === ymd(cur) ? day : loadDay(d);
+        removed += makeAuto(d, rec); store.set("day-" + ymd(d), rec);
+      }
+      const cp = copyLast ? copyLastWeek(mon) : null;
+      day = loadDay(cur); closeSheet(); render();
+      toast("今週の予定をつくりました" + (removed ? `（ぶつかった予定を${removed}件外しました）` : "") + (cp ? `。先週から${cp.added}コマ入れました` + (cp.skipped ? `（${cp.skipped}コマは空いていなくて入れられませんでした）` : "") : ""));
+    };
+  });
+}
+
+/* 先週の同じ曜日に自分で置いた予定（自動で入ったもの以外）を、きょうから日曜までに写す */
+function copyLastWeek(mon) {
+  let added = 0, skipped = 0, found = 0;
+  const t0 = ymd(today0());
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(mon, i); if (ymd(d) < t0) continue;
+    const src = store.get("day-" + ymd(addDays(d, -7)), null); if (!src) continue;
+    const rec = ymd(d) === ymd(cur) ? day : loadDay(d);
+    const [a, z] = range(d, rec);
+    for (const b of src.blocks.filter((x) => !x.auto && !x.seed && x.t !== "custom").sort((x, y) => x.s - y.s)) {
+      // 同じものがもう入っていれば（2回押したとき）数えない
+      found++;
+      if (rec.blocks.some((x) => x.t === b.t && x.s === b.s && x.d === b.d)) continue;
+      if (b.s < a || b.s + b.d > z || overlaps(rec.blocks, b.s, b.d)) { skipped++; continue; }
+      rec.blocks.push({ id: newId(), t: b.t, s: b.s, d: b.d, ...(b.name ? { name: b.name } : {}) });
+      added++;
+    }
+    store.set("day-" + ymd(d), rec);
+  }
+  return { added, skipped, found };
+}
+
+/* ===== データの書き出し・読み込み ===== */
+function exportData() {
+  const data = {};
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("kyou-")) data[k] = localStorage.getItem(k); }
+  const body = JSON.stringify({ app: "kyou-no-yotei", version: 1, exported: new Date().toISOString(), data }, null, 1);
+  const url = URL.createObjectURL(new Blob([body], { type: "application/json" }));
+  const a = document.createElement("a");
+  const t = new Date();
+  a.href = url; a.download = `きょうの予定_${ymd(t).replace(/-/g, "")}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  toast("ファイルに書き出しました（ダウンロードを見てね）");
+}
+function importData(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    let obj; try { obj = JSON.parse(r.result); } catch (e) { obj = null; }
+    if (!obj || obj.app !== "kyou-no-yotei" || !obj.data) { toast("このアプリのファイルではありません"); return; }
+    const n = Object.keys(obj.data).filter((k) => k.startsWith("kyou-day-")).length;
+    openSheet(`<h2>データを読み込む</h2><div class="sub">${(obj.exported || "").slice(0, 10)} に書き出したファイル（${n}日分）</div>
+      <p class="note">いまこのスマホにある予定と設定は、ファイルの内容に置きかわります。元にはもどせません。</p>
+      <div class="btns"><button class="btn primary wide" type="button" id="impOk">置きかえる</button><button class="btn wide" data-close type="button">やめる</button></div>`, () => {
+      $("impOk").onclick = () => {
+        try {
+          const old = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("kyou-")) old.push(k); }
+          old.forEach((k) => localStorage.removeItem(k));
+          for (const [k, v] of Object.entries(obj.data)) if (k.startsWith("kyou-") && typeof v === "string") localStorage.setItem(k, v);
+          location.reload();
+        } catch (e) { toast("読み込めませんでした"); }
+      };
+    });
+  };
+  r.readAsText(file);
+}
+
+/* アラームの目安：曜日ごとの開始10分前を、同じ時刻どうしでまとめて書く */
+function alarmText() {
+  const g = {};
+  for (const d of [1, 2, 3, 4, 5]) { const t = fmt(toMin(wdStartOf(d)) - 10); (g[t] ||= []).push(DOW[d]); }
+  return Object.entries(g).sort((a, b) => toMin(a[0]) - toMin(b[0])).map(([t, ds]) => `${ds.join("・")} <b>${t}</b>`).join("、");
+}
+
+/* 年度のはじめに聞く：平日の予定の時間帯 */
+function maybeAskYear() {
+  if (S.rangeYear === fiscalYear(today0())) return false;
+  const fy = fiscalYear(today0());
+  openSheet(`<h2>${fy}年度の時間帯</h2><div class="sub">学校の日に予定を立てる時間を確かめてね（年度ごとに聞きます）</div>
+    ${rangeFields()}
+    <p class="note">休みの日は 9:00〜22:00 です</p>
+    <div class="btns"><button class="btn primary wide" type="button" id="yOk">これで決定</button></div>`, (el) => {
+    $("yOk").onclick = () => {
+      const r = readRange(el); if (!r) return;
+      S.wdStartByDow = r.by; S.wdEnd = r.end; S.rangeYear = fy; store.set("settings", S);
+      const n = reapplyFuture(); day = loadDay(cur); closeSheet(); render();
+      toast("決定しました" + (n ? `（時間帯の外の予定を${n}件外しました）` : ""));
+      maybeAskWeek();
+    };
+  });
+  return true;
+}
+function reapplyFuture() {
+  let removed = 0;
+  const t0 = ymd(today0());
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith("kyou-day-") && k.slice(9) >= t0) keys.push(k.slice(9)); }
+  for (const ds of keys) {
+    const [y, mo, d] = ds.split("-").map(Number); const dt = new Date(y, mo - 1, d);
+    const rec = store.get("day-" + ds, null); if (!rec) continue;
+    removed += makeAuto(dt, rec); store.set("day-" + ds, rec);
+  }
+  return removed;
+}
+function startupAsk() { if (!maybeAskYear()) maybeAskWeek(); }
+
+/* 予定の名前を入れる（「ほかの予定」用） */
+function askLabel(cur0, done) {
+  openSheet(`<h2>予定の名前</h2><div class="sub">きょうだけの予定に名前をつけてね（12文字まで）</div>
+    <input type="text" id="lblIn" class="txt" maxlength="12" value="${esc(cur0)}" placeholder="例：歯医者、友だちと遊ぶ" enterkeyhint="done">
+    <div class="btns" style="margin-top:12px"><button class="btn primary wide" type="button" id="lblOk">決定</button><button class="btn wide" data-close type="button">やめる</button></div>`, () => {
+    const inp = $("lblIn");
+    const ok = () => { const v = inp.value.trim(); if (!v) { toast("名前を入れてね"); return; } closeSheet(); done(v); };
+    $("lblOk").onclick = ok;
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+
+function swapSheet(b) {
+  openSheet(`<h2>科目をかえる</h2><div class="sub">${fmt(b.s)}〜${fmt(b.s + b.d)}</div>
+    <div class="subjects">${STUDY.map((t) => `<button class="chip" type="button" data-t="${t}" style="--c:${TYPES[t].c};--bg2:${TYPES[t].bg}">${TYPES[t].label}</button>`).join("")}</div>
+    <div class="btns"><button class="btn wide" data-close type="button">やめる</button></div>`, (el) => {
+    el.querySelectorAll(".chip").forEach((c) => c.onclick = () => { b.t = c.dataset.t; if (b.seed && b.t !== b.seed) delete b.seed; closeSheet(); saveDay(); render(); });
+  });
+}
+
+/* ===== シート・トースト・スタンプ ===== */
+function openSheet(html, bind) {
+  const sh = $("sheet");
+  sh.innerHTML = `<div class="panel">${html}</div>`;
+  sh.hidden = false;
+  sh.onclick = (e) => { if (e.target === sh || e.target.closest("[data-close]")) closeSheet(); };
+  if (bind) bind(sh);
+}
+function closeSheet() { $("sheet").hidden = true; $("sheet").innerHTML = ""; }
+let toastT = 0;
+function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2400); }
+function showStamp() {
+  const s = $("stamp"); s.innerHTML = stampSvg(false); s.hidden = false; sfx("done");
+  setTimeout(() => (s.hidden = true), 1100);
+}
+const sounds = {};
+function sfx(n) { try { (sounds[n] ||= new Audio("sound/" + n + ".mp3")).currentTime = 0; sounds[n].play().catch(() => {}); } catch (e) {} }
+
+/* ===== 設定 ===== */
+function openSettings() {
+  const sel = (name, val, opts) => `<select data-k="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const mins = [30, 60, 90, 120, 150, 180, 210, 240].map((m) => [m, dur(m)]);
+  const lens = [15, 30, 45, 60].map((m) => [m, m + "分"]);
+  const jrow = (j, i) => `<div class="jrow" data-i="${i}">
+      <select data-j="dow">${[1, 2, 3, 4, 5, 6, 0].map((d) => `<option value="${d}" ${Number(j.dow) === d ? "selected" : ""}>${DOW[d]}曜</option>`).join("")}</select>
+      <input type="time" step="900" data-j="start" value="${j.start}"> 〜 <input type="time" step="900" data-j="end" value="${j.end}">
+      <button class="x" type="button" data-del="${i}" aria-label="けす">×</button></div>`;
+  const el = $("settings");
+  el.innerHTML = `<div class="panel">
+    <h2>設定 <button class="btn primary" type="button" id="saveSet">保存</button></h2>
+    ${firstRun ? `<p class="note">はじめに、塾・ごはん・お風呂の時間を入れてね。入れた時間は毎日自動で予定に入ります。</p>` : ""}
+    <div class="sec"><h3>学校の日の時間帯</h3><p class="note">この時間の中で予定を立てます（年度ごとに確認します）。休みの日は9:00〜22:00</p>
+      ${rangeFields()}</div>
+    <div class="sec"><h3>毎日やる科目（${MAX_DAILY}つまで）</h3><p class="note">選んだ科目は毎日1コマずつ自動で入ります。週のはじめの確認でも変えられます</p>
+      <div class="subjects">${STUDY.map((t) => `<button class="chip dchip" type="button" data-st="${t}" style="--c:${TYPES[t].c};--bg2:${TYPES[t].bg}">${TYPES[t].label}</button>`).join("")}</div></div>
+    <div class="sec"><h3>1日の勉強時間</h3><p class="note">塾の宿題・学校の宿題もふくみます</p>
+      <div class="frow"><label>塾のない日</label>${sel("studyMin", S.studyMin, mins)}</div>
+      <div class="frow"><label>塾のある日</label>${sel("jukuStudyMin", S.jukuStudyMin, mins)}</div></div>
+    <div class="sec"><h3>塾（毎週・${MAX_JUKU}件まで）</h3><p class="note">前後30分は移動・準備で自動的にあけます。時間は毎週はじめに確かめます</p>
+      <div id="jlist">${S.juku.map(jrow).join("")}</div>
+      <button class="btn wide" type="button" id="addJ">＋ 塾を追加</button></div>
+    <div class="sec"><h3>ごはん・お風呂</h3><p class="note">毎日この時間に入ります（塾とかさなる日は塾の後へ）。その日の予定画面で15分ずつずらせます</p>
+      <div class="frow"><label>夜ごはん</label><input type="time" step="900" data-k="dinner.start" value="${S.dinner.start}">${sel("dinner.dur", S.dinner.dur, lens)}</div>
+      <div class="frow"><label>昼ごはん<br><small>（休みの日）</small></label><input type="time" step="900" data-k="lunch.start" value="${S.lunch.start}">${sel("lunch.dur", S.lunch.dur, lens)}</div>
+      <div class="frow"><label>お風呂</label><input type="time" step="900" data-k="bath.start" value="${S.bath.start}">${sel("bath.dur", S.bath.dur, lens)}</div></div>
+    <div class="sec"><h3>データの保存</h3><p class="note">予定と設定はこのスマホの中だけにあります。機種変更の前などにファイルへ書き出しておくと、あとで読みこんで元にもどせます</p>
+      <div class="btns"><button class="btn" type="button" id="expBtn">書き出す</button><button class="btn" type="button" id="impBtn">読みこむ</button></div>
+      <input type="file" id="impFile" accept=".json,application/json" hidden></div>
+    <div class="sec"><h3>ヒント：決まった時間にアプリを開くには</h3>
+      <p class="note">このアプリは自分で起動できません。スマホの機能で、予定の始まる10分前に知らせるようにしましょう</p>
+      <ul class="tips">
+        <li><b>時計アプリのアラーム</b>：学校の日は ${alarmText()}、休みの日は <b>8:50</b> にアラームをかけ、名前を「きょうの予定をひらく」にする</li>
+        <li><b>Galaxyの場合</b>：設定 → モードとルーチン → ルーチン で、時刻を条件にして「アプリを開く」でこのアプリを選ぶと、自動で開けます（アプリ一覧に出ているときだけ）</li>
+        <li>このアプリのアイコンをホーム画面の1ページ目に置くと、すぐ開けます</li>
+      </ul></div>
+    <div class="btns"><button class="btn primary" type="button" id="saveSet2">保存</button><button class="btn" type="button" id="closeSet">保存しないでもどる</button></div>
+  </div>`;
+  el.hidden = false;
+  const jl = () => [...el.querySelectorAll(".jrow")].map((r) => ({ dow: Number(r.querySelector("[data-j=dow]").value), start: r.querySelector("[data-j=start]").value, end: r.querySelector("[data-j=end]").value }));
+  const rebindJ = () => el.querySelectorAll("[data-del]").forEach((x) => x.onclick = () => { x.closest(".jrow").remove(); });
+  rebindJ();
+  $("addJ").onclick = () => {
+    if (el.querySelectorAll(".jrow").length >= MAX_JUKU) { toast(`塾は${MAX_JUKU}件までです`); return; }
+    const div = document.createElement("div"); div.innerHTML = jrow({ dow: 1, start: "17:00", end: "19:00" }, Date.now());
+    $("jlist").appendChild(div.firstElementChild); rebindJ();
+  };
+  $("closeSet").onclick = () => { el.hidden = true; };
+  // 毎日やる科目（いまの週の選び方を出す）
+  const sdaily = dailyFor(today0()).slice();
+  const paintS = () => el.querySelectorAll("[data-st]").forEach((c) => c.classList.toggle("sel", sdaily.includes(c.dataset.st)));
+  el.querySelectorAll("[data-st]").forEach((c) => c.onclick = () => {
+    const t = c.dataset.st, i = sdaily.indexOf(t);
+    if (i >= 0) sdaily.splice(i, 1);
+    else if (sdaily.length >= MAX_DAILY) { toast(`毎日やる科目は${MAX_DAILY}つまでです。先にどれかをはずしてね`); return; }
+    else sdaily.push(t);
+    paintS();
+  });
+  paintS();
+  $("expBtn").onclick = exportData;
+  $("impBtn").onclick = () => $("impFile").click();
+  $("impFile").onchange = (e) => { const f = e.target.files[0]; if (f) { el.hidden = true; importData(f); } e.target.value = ""; };
+  $("saveSet2").onclick = () => $("saveSet").onclick();
+  $("saveSet").onclick = () => {
+    const ns = JSON.parse(JSON.stringify(S));
+    ns.daily = sdaily.slice();
+    el.querySelectorAll("[data-k]").forEach((x) => {
+      const [k1, k2] = x.dataset.k.split(".");
+      const v = x.tagName === "SELECT" ? Number(x.value) : x.value;
+      if (k2) ns[k1][k2] = v; else ns[k1] = v;
+    });
+    ns.juku = jl().filter((j) => j.start && j.end && toMin(j.end) > toMin(j.start));
+    if (jl().length !== ns.juku.length) { toast("塾の時間を確かめてね（終わりが始まりより後）"); return; }
+    const r = readRange(el); if (!r) return;
+    ns.wdStartByDow = r.by; ns.wdEnd = r.end;
+    if (firstRun || JSON.stringify(r.by) !== JSON.stringify(S.wdStartByDow) || r.end !== S.wdEnd) ns.rangeYear = fiscalYear(today0());
+    const jukuChanged = JSON.stringify(ns.juku) !== JSON.stringify(S.juku);
+    S = ns; store.set("settings", S);
+    // 毎日やる科目は、いまの週にもすぐ反映する
+    const wkKey = "wk-" + ymd(mondayOf(today0())), w0 = store.get(wkKey, null);
+    if (w0 && !sameSet(w0.daily, S.daily)) { w0.daily = S.daily.slice(); store.set(wkKey, w0); }
+    // 塾の登録を変えたら、今週の確認はやり直し（設定どおりにもどす）
+    if (jukuChanged) {
+      const w = store.get("wk-" + ymd(mondayOf(today0())), null);
+      if (w) { delete w.juku; store.set("wk-" + ymd(mondayOf(today0())), w); }
+    }
+    // きょうから先の、もう作った日にも反映する
+    const removed = reapplyFuture();
+    day = loadDay(cur);
+    el.hidden = true; render();
+    toast("保存しました" + (removed ? `（ぶつかった予定を${removed}件外しました）` : ""));
+    startupAsk();
+  };
+}
+
+/* ===== 日付の移動 ===== */
+function go(d) { cur = d; day = loadDay(cur); picked = null; moving = null; closeSheet(); render(); scrollStart(); }
+function scrollStart() { requestAnimationFrame(() => window.scrollTo(0, 0)); } // いつも始まりの時刻から見せる
+$("prevBtn").onclick = () => go(addDays(cur, -1));
+$("nextBtn").onclick = () => go(addDays(cur, 1));
+$("dateBtn").onclick = () => go(today0());
+$("setBtn").onclick = openSettings;
+// 日付がかわったら、きょうに合わせる・いまの線を動かす
+let lastDay = ymd(today0());
+setInterval(() => {
+  if (ymd(today0()) !== lastDay) { lastDay = ymd(today0()); go(today0()); startupAsk(); }
+  else if ($("sheet").hidden && !picked && !moving) renderTimeline();
+}, 60000);
+
+if (needRangeMigrate) { store.set("settings", S); reapplyFuture(); day = loadDay(cur); }
+render();
+scrollStart();
+if (firstRun) openSettings(); else startupAsk();
+
+/* ===== オフラインで使うしくみ ===== */
+if ("serviceWorker" in navigator && location.protocol === "https:") {
+  navigator.serviceWorker.register("sw.js").then((reg) => {
+    const ask = (w) => { $("update").hidden = false; $("updateBtn").onclick = () => w.postMessage("skip"); };
     if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
     reg.addEventListener("updatefound", () => {
       const w = reg.installing;
-      w.addEventListener("statechange", () => {
-        if (w.state === "installed" && navigator.serviceWorker.controller) ask(w);
-      });
+      w && w.addEventListener("statechange", () => { if (w.state === "installed" && navigator.serviceWorker.controller) ask(w); });
     });
   }).catch(() => {});
   let reloaded = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (reloaded) return;
-    reloaded = true;
-    location.reload();
-  });
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!reloaded) { reloaded = true; location.reload(); } });
 }
-
-showHome();
