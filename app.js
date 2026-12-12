@@ -1,7 +1,7 @@
 /* きょうの予定 — 放課後・休日の予定ボード（試作 第1版）
    データはこの端末の中（localStorage）だけに保存する。 */
 "use strict";
-const APP_VERSION = "2026-12-12c"; // sw.js の VERSION と同じにする
+const APP_VERSION = "2026-12-12e"; // sw.js の VERSION と同じにする
 
 /* ===== 予定の種類 ===== */
 const TYPES = {
@@ -536,8 +536,8 @@ function act(b, a) {
   closeSheet(); saveDay(); render();
 }
 
-function openWeek() {
-  const wk = weekStats(), end = addDays(wk.mon, 6);
+/* 科目ごとの表（予定・できた） */
+function weekTable(wk) {
   const max = Math.max(60, ...STUDY.map((t) => wk.by[t].plan));
   const rows = STUDY.map((t) => {
     const r = wk.by[t], T = TYPES[t];
@@ -545,10 +545,63 @@ function openWeek() {
       <td class="wbar"><div class="bar big">${r.plan ? `<i class="plan" style="width:${(r.plan / max) * 100}%;background:${T.bg};border:1px solid ${T.c}"></i>` : ""}${r.done ? `<i class="done" style="width:${(r.done / max) * 100}%;background:${T.c}"></i>` : ""}</div></td>
       <td class="num">${r.plan ? dur(r.plan) : "−"}</td><td class="num">${r.done ? dur(r.done) : "−"}</td></tr>`;
   }).join("");
-  openSheet(`<h2>今週の勉強</h2><div class="sub">${wk.mon.getMonth() + 1}/${wk.mon.getDate()}（月）〜${end.getMonth() + 1}/${end.getDate()}（日）　置いたコマの合計</div>
-    <table class="wtable"><thead><tr><th>科目</th><th></th><th class="num">予定</th><th class="num">できた</th></tr></thead>
+  return `<table class="wtable"><thead><tr><th>科目</th><th></th><th class="num">予定</th><th class="num">できた</th></tr></thead>
     <tbody>${rows}</tbody>
-    <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>
+    <tfoot><tr><th>合計</th><td></td><td class="num">${dur(wk.plan)}</td><td class="num">${dur(wk.done)}</td></tr></tfoot></table>`;
+}
+const mdw = (mon) => { const e = addDays(mon, 6); return `${mon.getMonth() + 1}/${mon.getDate()}（月）〜${e.getMonth() + 1}/${e.getDate()}（日）`; };
+
+/* 過ぎた週の記録（保存してある日だけで数える。新しく日を作らない） */
+function recordOf(mon) {
+  let plan = 0, done = 0, any = false;
+  const by = {}; STUDY.forEach((t) => (by[t] = { plan: 0, done: 0 }));
+  for (let i = 0; i < 7; i++) {
+    const rec = store.get("day-" + ymd(addDays(mon, i)), null); if (!rec) continue;
+    for (const b of rec.blocks) if (isStudy(b)) { any = true; plan += b.d; by[b.t].plan += b.d; if (b.done) { done += b.d; by[b.t].done += b.d; } }
+  }
+  return { plan, done, by, mon, any };
+}
+function openRecord(mon, onOk) {
+  const r = recordOf(mon);
+  const oldest = mondayOf(keepFrom()), last = addDays(mondayOf(today0()), -7);
+  const canPrev = !onOk && addDays(mon, -7) >= oldest, canNext = !onOk && addDays(mon, 7) <= last;
+  openSheet(`<h2>${ymd(mon) === ymd(last) ? "先週の勉強の記録" : "勉強の記録"}</h2><div class="sub">${mdw(mon)}</div>
+    ${!onOk ? `<div class="recnav"><button class="btn" type="button" id="recPrev" ${canPrev ? "" : "disabled"}>◀ 前の週</button><button class="btn" type="button" id="recNext" ${canNext ? "" : "disabled"}>次の週 ▶</button></div>` : ""}
+    ${r.any ? weekTable(r) + `<p class="note">「できた」はスタンプを押したコマの合計です</p>` : `<p class="note">この週の勉強の記録はありません</p>`}
+    <div class="btns"><button class="btn primary wide" type="button" id="recOk">OK</button></div>`, () => {
+    $("recOk").onclick = () => { closeSheet(); if (onOk) onOk(); };
+    if (!onOk) {
+      if (canPrev) $("recPrev").onclick = () => openRecord(addDays(mon, -7));
+      if (canNext) $("recNext").onclick = () => openRecord(addDays(mon, 7));
+    }
+  });
+}
+/* 週のはじめに一度だけ、先週の記録を見せる */
+function maybeReport(next) {
+  const key = "rep-" + ymd(mondayOf(today0()));
+  if (store.get(key, null)) { next(); return; }
+  store.set(key, 1);
+  const last = addDays(mondayOf(today0()), -7);
+  if (!recordOf(last).any) { next(); return; }
+  openRecord(last, next);
+}
+
+/* 保存しておく期間：3か月。それより前の日の予定は自動で消す */
+function keepFrom() { const d = today0(); d.setMonth(d.getMonth() - 3); return d; }
+function cleanupOld() {
+  const cut = ymd(keepFrom()), cutWeek = ymd(mondayOf(keepFrom())), del = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i); if (!k) continue;
+    if (k.startsWith("kyou-day-") && k.slice(9) < cut) del.push(k);
+    else if ((k.startsWith("kyou-wk-") || k.startsWith("kyou-rep-")) && k.slice(k.indexOf("-", 5) + 1) < cutWeek) del.push(k);
+  }
+  try { del.forEach((k) => localStorage.removeItem(k)); } catch (e) {}
+}
+
+function openWeek() {
+  const wk = weekStats();
+  openSheet(`<h2>今週の勉強</h2><div class="sub">${mdw(wk.mon)}　置いたコマの合計</div>
+    ${weekTable(wk)}
     <p class="note">1日の勉強時間の目安を合わせると ${dur(wk.target)}（予定との差 ${wk.plan >= wk.target ? "なし" : dur(wk.target - wk.plan) + " たりない"}）</p>
     <div class="btns"><button class="btn wide" type="button" id="wkCopy">先週の予定をコピー（きょうから日曜まで）</button>
     <button class="btn wide" type="button" id="wkAsk">塾の時間・土曜の塾・日曜の模試を変える</button><button class="btn wide" data-close type="button">とじる</button></div>`, (el) => {
@@ -734,7 +787,7 @@ function maybeAskYear() {
       S.wdStartByDow = r.by; S.wdEnd = r.end; S.rangeYear = fy; store.set("settings", S);
       const n = reapplyFuture(); day = loadDay(cur); closeSheet(); render();
       toast("決定しました" + (n ? `（時間帯の外の予定を${n}件外しました）` : ""));
-      maybeAskWeek();
+      maybeReport(maybeAskWeek);
     };
   });
   return true;
@@ -751,7 +804,7 @@ function reapplyFuture() {
   }
   return removed;
 }
-function startupAsk() { if (!maybeAskYear()) maybeAskWeek(); }
+function startupAsk() { if (!maybeAskYear()) maybeReport(maybeAskWeek); }
 
 /* 予定の名前を入れる（「ほかの予定」用） */
 function askLabel(cur0, done) {
@@ -819,7 +872,9 @@ function openSettings() {
       <div class="frow"><label>夜ごはん</label><input type="time" step="900" data-k="dinner.start" value="${S.dinner.start}">${sel("dinner.dur", S.dinner.dur, lens)}</div>
       <div class="frow"><label>昼ごはん<br><small>（休みの日）</small></label><input type="time" step="900" data-k="lunch.start" value="${S.lunch.start}">${sel("lunch.dur", S.lunch.dur, lens)}</div>
       <div class="frow"><label>お風呂</label><input type="time" step="900" data-k="bath.start" value="${S.bath.start}">${sel("bath.dur", S.bath.dur, lens)}</div></div>
-    <div class="sec"><h3>データの保存</h3><p class="note">予定と設定はこのスマホの中だけにあります。機種変更の前などにファイルへ書き出しておくと、あとで読みこんで元にもどせます</p>
+    <div class="sec"><h3>勉強の記録</h3><p class="note">週ごとに、どの科目を何時間勉強したかを見られます（3か月前まで）</p>
+      <button class="btn wide" type="button" id="recBtn">先週の記録を見る</button></div>
+    <div class="sec"><h3>データの保存</h3><p class="note">過ぎた日の予定は3か月たつと自動で消えます。</p><p class="note">予定と設定はこのスマホの中だけにあります。機種変更の前などにファイルへ書き出しておくと、あとで読みこんで元にもどせます</p>
       <div class="btns"><button class="btn" type="button" id="expBtn">書き出す</button><button class="btn" type="button" id="impBtn">読みこむ</button></div>
       <input type="file" id="impFile" accept=".json,application/json" hidden></div>
     <div class="sec"><h3>ヒント：決まった時間にアプリを開くには</h3>
@@ -854,6 +909,7 @@ function openSettings() {
   });
   paintS();
   $("expBtn").onclick = exportData;
+  $("recBtn").onclick = () => { el.hidden = true; openRecord(addDays(mondayOf(today0()), -7)); };
   $("impBtn").onclick = () => $("impFile").click();
   $("impFile").onchange = (e) => { const f = e.target.files[0]; if (f) { el.hidden = true; importData(f); } e.target.value = ""; };
   $("saveSet2").onclick = () => $("saveSet").onclick();
@@ -903,6 +959,7 @@ setInterval(() => {
   else if ($("sheet").hidden && !picked && !moving) renderTimeline();
 }, 60000);
 
+cleanupOld();
 if (needRangeMigrate) { store.set("settings", S); reapplyFuture(); day = loadDay(cur); }
 render();
 scrollStart();
