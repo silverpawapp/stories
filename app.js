@@ -1,6 +1,7 @@
 /* きょうの予定 — 放課後・休日の予定ボード（試作 第1版）
    データはこの端末の中（localStorage）だけに保存する。 */
 "use strict";
+const APP_VERSION = "2026-12-12c"; // sw.js の VERSION と同じにする
 
 /* ===== 予定の種類 ===== */
 const TYPES = {
@@ -828,6 +829,7 @@ function openSettings() {
         <li><b>Galaxyの場合</b>：設定 → モードとルーチン → ルーチン で、時刻を条件にして「アプリを開く」でこのアプリを選ぶと、自動で開けます（アプリ一覧に出ているときだけ）</li>
         <li>このアプリのアイコンをホーム画面の1ページ目に置くと、すぐ開けます</li>
       </ul></div>
+    <p class="note ver">アプリの版：${APP_VERSION}</p>
     <div class="btns"><button class="btn primary" type="button" id="saveSet2">保存</button><button class="btn" type="button" id="closeSet">保存しないでもどる</button></div>
   </div>`;
   el.hidden = false;
@@ -908,8 +910,12 @@ if (firstRun) openSettings(); else startupAsk();
 
 /* ===== オフラインで使うしくみ ===== */
 if ("serviceWorker" in navigator && location.protocol === "https:") {
-  navigator.serviceWorker.register("sw.js").then((reg) => {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
     const ask = (w) => { $("update").hidden = false; $("updateBtn").onclick = () => w.postMessage("skip"); };
+    // アプリを開きなおしたとき（裏から戻ったときも）に新しい版があるか確かめる
+    const check = () => reg.update().catch(() => {});
+    check();
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
     if (reg.waiting && navigator.serviceWorker.controller) ask(reg.waiting);
     reg.addEventListener("updatefound", () => {
       const w = reg.installing;
