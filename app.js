@@ -52,9 +52,9 @@ async function getJSON(url) {
   return r.json();
 }
 
-/* ---- ホーム（2つのコーナー）と一覧 ---- */
-// section："home"＝ホーム、"stories"＝お話読み聞かせ、"toefl"＝TOEFL対策
-const SECTIONS = { stories: "お話読み聞かせ", toefl: "TOEFL対策" };
+/* ---- ホーム（3つのコーナー）と一覧 ---- */
+// section："home"＝ホーム、"stories"＝お話読み聞かせ、"toefl"＝TOEFL対策、"interview"＝面接対策
+const SECTIONS = { stories: "お話読み聞かせ", toefl: "TOEFL対策", interview: "面接対策" };
 let section = "home";
 const inSection = (s, sec) => (s.section || "stories") === sec;
 
@@ -77,6 +77,7 @@ function loadError() {
 const PICTO = {
   stories: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2z"/><path d="M22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z"/></svg>',
   toefl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 2.5 9 2.5 12 0v-5"/><path d="M22 10v6"/></svg>',
+  interview: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h11a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 14 13H8l-4 3v-3H3a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 3 4z"/><path d="M19 9h2a1.5 1.5 0 0 1 1.5 1.5v5A1.5 1.5 0 0 1 21 17h-1v3l-4-3h-4"/></svg>',
 };
 function picto(sec, cls) {
   const sp = el("span", { class: cls + " pic-" + sec, "aria-hidden": "true" });
@@ -98,9 +99,10 @@ async function showHome() {
     el("span", { class: "sec-go", "aria-hidden": "true", text: "＞" }));
   const step = (t) => el("li", { text: t });
   main.replaceChildren(
-    el("p", { class: "home-lead", text: "英語の音声を聞きながら読む、英語の練習アプリです。目的に合わせて、2つのコーナーから選んでください。" }),
+    el("p", { class: "home-lead", text: "英語の音声を聞きながら読む、英語の練習アプリです。目的に合わせて、3つのコーナーから選んでください。" }),
     goBtn("stories", "物語・偉人へのインタビュー・会話。楽しく聞いて、読む力と聞く力をのばします。", "話"),
     goBtn("toefl", "理科や社会など、学校で習う内容を短い英文で。教科の単語を覚え、TOEFLと同じ形の問題でたしかめます。", "ブロック"),
+    goBtn("interview", "寮制高校の英語の面接。よく聞かれる質問と答え方を、面接官と生徒の会話で練習します。", "本"),
     el("section", { class: "howto" },
       el("h2", { text: "このアプリの活用方法" }),
       el("h3", {}, picto("stories", "h3-pic"), "お話読み聞かせ"),
@@ -118,7 +120,14 @@ async function showHome() {
         step("もう一度音声を流し、音声のすぐあとについて声に出して読んでみましょう。"),
         step("題名の下の「このお話の単語リスト」で単語を復習します。特に紫の単語は、TOEFLのいろいろな文章に出てくるので優先して覚えましょう。"),
         step("最後に確認問題に答えます。まちがえた問題は解説を読み、本文のどこに答えがあるか探しましょう。")),
-      el("p", { class: "howto-note", text: "TOEFL対策の文章は、日本の学校で習う内容をもとにしています。内容を日本語で知っているので、英語そのものに集中できます。" })),
+      el("p", { class: "howto-note", text: "TOEFL対策の文章は、日本の学校で習う内容をもとにしています。内容を日本語で知っているので、英語そのものに集中できます。" }),
+      el("h3", {}, picto("interview", "h3-pic"), "面接対策"),
+      el("ol", {},
+        step("まず音声を聞きながら会話を読み、面接の流れをつかみます。面接官の質問の言い方にも注目しましょう。"),
+        step("「答え方の型」で、結論・理由・具体例をどの順番で話しているかを確かめます。"),
+        step("音声のすぐあとについて、ケンのせりふを声に出して読みます。"),
+        step("「自分の答えを作ろう」の空らんに自分のことを入れて、声に出して言ってみましょう。"),
+        step("面接官の質問のあとで音声を止め、自分の答えを言う練習をしましょう。丸暗記ではなく、自分の言葉で言えれば大丈夫です。"))),
     el("div", { class: "credit" },
       el("p", { text: "お話は英語学習のために作ったフィクションです。偉人へのインタビューや登場人物の会話は、史実や言い伝えをもとに想像して書いたもので、本人が実際に話した言葉ではありません。" }),
       el("p", { text: "色を付けた単語は、英検3級（中学卒業程度）より上を目安に選んでいます。英検は公益財団法人 日本英語検定協会の登録商標です。このアプリは日本英語検定協会とは関係ありません。" }),
@@ -153,7 +162,11 @@ async function showList(sec) {
   try { await loadIndex(); } catch (e) { return loadError(); }
   const toefl = sec === "toefl";
   // stories：level 1＝初級、2＝中級、3＝上級　／　toefl：step 1〜3
-  const GROUPS = toefl ? [
+  // interview：まとまりは1つ
+  const interview = sec === "interview";
+  const GROUPS = interview ? [
+    [1, "寮制高校の面接", "Boarding School Interview。1から順番に聞くと、1回の面接の流れになります"],
+  ] : toefl ? [
     [1, "ステップ1", "英検3級〜準2級。約100語の短い文章"],
     [2, "ステップ2", "英検準2級〜2級。約150語"],
     [3, "ステップ3", "英検2級〜準1級。約200語の文章と、メール・お知らせなど日常の文章。TOEFLと同じ形の問題"],
@@ -163,20 +176,12 @@ async function showList(sec) {
     [3, "上級", "難しい単語が多い会話や、長い文章"],
   ];
   const mine = stories.filter((s) => inSection(s, sec));
-  // シリーズ（面接練習など）は、レベルのまとまりとは別に、いちばん最後に出す
-  const SERIES = { interview: ["シリーズ：寮制高校の面接", "Boarding School Interview。面接でよく聞かれる質問と、答え方の型を会話で練習します"] };
-  const series = toefl ? [] : Object.entries(SERIES).flatMap(([key, [name, note]]) => {
-    const items = mine.filter((s) => s.series === key);
-    if (!items.length) return [];
-    return [el("h2", { class: "level lv-series" }, el("span", { class: "level-name", text: name }),
-      el("span", { class: "level-note", text: note })), ...items.map(storyCard)];
-  });
   const list = GROUPS.flatMap(([lv, name, note]) => {
-    const items = mine.filter((s) => !s.series && ((toefl ? s.step : s.level) || 2) === lv);
+    const items = mine.filter((s) => ((toefl ? s.step : s.level) || 2) === lv);
     if (!items.length) return [];
     return [el("h2", { class: "level lv" + lv }, el("span", { class: "level-name", text: name }),
       el("span", { class: "level-note", text: note })), ...items.map(storyCard)];
-  }).concat(series);
+  });
   // TOEFL対策の進め方（ホームの活用方法と同じ順番）
   const FLOW = ["聞く", "読む", "単語を確認", "訳を確認", "もう一度聞いて声に出す", "単語リスト", "確認問題"];
   const flow = toefl ? el("div", { class: "flow-box" },
